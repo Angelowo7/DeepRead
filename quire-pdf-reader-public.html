@@ -1,0 +1,2286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quire — read, highlight, collect</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=Spectral:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root{
+    --ink:#16191f;
+    --ink-soft:#1e222b;
+    --ink-softer:#272c37;
+    --line:#333a47;
+    --paper:#ffffff;
+    --text:#e9ebf0;
+    --text-dim:#929aa9;
+    --text-dimmer:#5f6776;
+    --lamp:#e0a458;
+    --lamp-glow:rgba(224,164,88,.22);
+    --bar-h:54px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--ink);color:var(--text);
+    font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased;
+    overflow:hidden;
+  }
+
+  /* reading-lamp progress line */
+  #progress{
+    position:fixed;top:0;left:0;height:2px;width:0%;
+    background:linear-gradient(90deg,var(--lamp),#f3c98a);
+    box-shadow:0 0 10px var(--lamp-glow);z-index:60;transition:width .12s linear;
+  }
+
+  /* ---------- toolbar ---------- */
+  #bar{
+    position:fixed;top:0;left:0;right:0;height:var(--bar-h);
+    display:flex;align-items:center;gap:14px;padding:0 14px;
+    background:rgba(30,34,43,.82);backdrop-filter:blur(12px);
+    border-bottom:1px solid var(--line);z-index:50;
+  }
+  .brand{display:flex;align-items:baseline;gap:9px;user-select:none}
+  .brand b{font-family:'Spectral',serif;font-weight:600;font-size:20px;letter-spacing:.2px}
+  .brand .dot{width:6px;height:6px;border-radius:50%;background:var(--lamp);
+    box-shadow:0 0 8px var(--lamp-glow);align-self:center}
+  .brand small{color:var(--text-dim);font-size:11.5px;letter-spacing:.3px}
+
+  .docname{flex:1;min-width:0;text-align:center;color:var(--text-dim);font-size:13px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .docname.has{color:var(--text)}
+
+  .controls{display:flex;align-items:center;gap:6px}
+  .pagebox{font-family:'Space Grotesk',monospace;font-size:13px;color:var(--text-dim);
+    min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
+  .pagebox b{color:var(--text);font-weight:600}
+
+  button.tool{appearance:none;border:1px solid transparent;background:transparent;
+    color:var(--text-dim);width:34px;height:34px;border-radius:9px;display:grid;
+    place-items:center;cursor:pointer;position:relative;
+    transition:background .15s,color .15s}
+  button.tool:hover{background:var(--ink-softer);color:var(--text)}
+  button.tool:focus-visible{outline:2px solid var(--lamp);outline-offset:2px}
+  button.tool svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;
+    stroke-linecap:round;stroke-linejoin:round}
+  .divider{width:1px;height:22px;background:var(--line);margin:0 3px}
+
+  .badge{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;
+    border-radius:9px;background:var(--lamp);color:#1b1305;font-size:10px;font-weight:600;
+    display:none;align-items:center;justify-content:center;font-family:'Space Grotesk',monospace}
+  .badge.show{display:flex}
+
+  button.open{font-family:'Inter';font-size:13px;font-weight:500;color:var(--ink);
+    background:var(--lamp);border:none;height:34px;padding:0 14px;border-radius:9px;
+    cursor:pointer;transition:filter .15s,transform .05s}
+  button.open:hover{filter:brightness(1.07)}
+  button.open:active{transform:translateY(1px)}
+  button.open:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  .zoomlabel{font-family:'Space Grotesk',monospace;font-size:12.5px;color:var(--text-dim);
+    min-width:42px;text-align:center;font-variant-numeric:tabular-nums}
+
+  /* ---------- viewer ---------- */
+  #viewer{position:absolute;top:var(--bar-h);left:0;right:0;bottom:0;overflow:auto;
+    scroll-behavior:smooth;padding:34px 16px 80px;display:flex;flex-direction:column;
+    align-items:center;gap:34px}
+  #viewer::-webkit-scrollbar{width:12px}
+  #viewer::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;border:3px solid var(--ink)}
+  #viewer::-webkit-scrollbar-thumb:hover{background:#465065}
+
+  .page{position:relative;background:var(--paper);border-radius:2px;flex:0 0 auto;
+    isolation:isolate;
+    box-shadow:0 1px 2px rgba(0,0,0,.4),0 18px 40px -14px rgba(0,0,0,.55)}
+  .page canvas{display:block;border-radius:2px;position:relative;z-index:1}
+  .page .num{position:absolute;left:50%;transform:translateX(-50%);bottom:-26px;
+    font-family:'Space Grotesk',monospace;font-size:11px;color:var(--text-dim);
+    font-variant-numeric:tabular-nums;opacity:.7}
+  .page .skeleton{position:absolute;inset:0;display:grid;place-items:center;
+    color:#c2c7d0;font-family:'Space Grotesk',monospace;font-size:12px;z-index:1}
+
+  /* selectable text layer (PDF.js) */
+  .textLayer{position:absolute;left:0;top:0;overflow:hidden;line-height:1;z-index:3;
+    opacity:1;--scale-factor:1}
+  .textLayer span,.textLayer br{color:transparent;position:absolute;white-space:pre;
+    cursor:text;transform-origin:0% 0%}
+  .textLayer ::selection{background:rgba(125,180,255,.4)}
+
+  /* highlight marks: behind the ink (multiply) so black text stays black */
+  .page .hl{position:absolute;z-index:2;pointer-events:none;border-radius:2px;
+    mix-blend-mode:multiply}
+  .page .hl.explained{z-index:4;pointer-events:auto;cursor:pointer;transition:box-shadow .12s}
+  .page .hl.explained:hover{box-shadow:0 0 0 2px var(--lamp)}
+  .page .hl.keyword{z-index:4;pointer-events:auto;cursor:pointer;border-radius:2px;
+    box-shadow:inset 0 -2px 0 rgba(36,150,140,.62);transition:box-shadow .12s}
+  .page .hl.keyword:hover{box-shadow:inset 0 -2px 0 rgba(36,150,140,.95), 0 0 0 1px rgba(36,150,140,.5)}
+  .page .exbracket{position:absolute;z-index:4;pointer-events:auto;cursor:pointer;box-sizing:border-box;
+    border-left:2.5px solid var(--lamp);border-top:2.5px solid var(--lamp);border-bottom:2.5px solid var(--lamp);
+    border-radius:4px 0 0 4px;transition:background .12s,box-shadow .12s}
+  .page .exbracket:hover{background:var(--lamp-glow);box-shadow:0 0 10px -2px var(--lamp-glow)}
+  .page .hl.flash{animation:hlflash 1s ease 2}
+  @keyframes hlflash{0%,100%{box-shadow:0 0 0 0 rgba(224,164,88,0)}
+    50%{box-shadow:0 0 0 3px rgba(224,164,88,.95)}}
+
+  /* ---------- selection popover ---------- */
+  #popover{position:fixed;z-index:70;display:none;flex-direction:column;width:188px;
+    padding:6px;border-radius:12px;background:#11141a;border:1px solid var(--line);
+    box-shadow:0 12px 30px -8px rgba(0,0,0,.7)}
+  #popover.show{display:flex}
+  .po-list{display:flex;flex-direction:column;gap:1px}
+  .po-opt{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:none;background:transparent;
+    color:var(--text);font-family:'Inter';font-size:13px;font-weight:500;padding:8px 9px;border-radius:7px;cursor:pointer;
+    transition:background .12s}
+  .po-opt:hover{background:var(--ink-softer)}
+  .po-opt .sw{width:14px;height:14px;border-radius:4px;flex:0 0 auto}
+  .po-hr{height:1px;background:var(--line);margin:5px 2px}
+  .po-explain{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;
+    border:1px solid var(--line);background:transparent;color:var(--lamp);font-family:'Inter';font-size:12.5px;font-weight:500;
+    height:32px;border-radius:8px;cursor:pointer;transition:background .12s}
+  .po-explain:hover{background:var(--lamp-glow)}
+  .po-explain svg{width:14px;height:14px;fill:currentColor}
+  #popover::after{content:"";position:absolute;bottom:-6px;left:24px;transform:rotate(45deg);
+    width:10px;height:10px;background:#11141a;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .po-define{margin-bottom:4px}
+  .po-define svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+
+  /* keyword definition popup */
+  #kwpop{position:fixed;z-index:74;display:none;width:286px;max-width:calc(100vw - 24px);
+    padding:13px 15px 14px;border-radius:13px;background:#12151b;border:1px solid var(--line);
+    box-shadow:0 16px 38px -10px rgba(0,0,0,.72)}
+  #kwpop.show{display:block}
+  .kw-term{font-family:'Spectral',serif;font-weight:600;font-size:17px;color:var(--text);margin-bottom:7px;line-height:1.25}
+  .kw-row{display:flex;gap:8px;font-family:'Inter';font-size:13px;line-height:1.5;color:var(--text-dim);margin-top:5px}
+  .kw-row .d{color:#4fbfb2;flex:0 0 auto;font-weight:700}
+  .kw-row .t{color:var(--text);flex:1}
+  .kw-eg{color:var(--text-dim)}
+  .kw-eg em{color:#4fbfb2;font-style:normal;font-weight:600;font-family:'Space Grotesk',monospace;font-size:11px;
+    letter-spacing:.4px;text-transform:uppercase;margin-right:6px}
+  .kw-load{display:flex;align-items:center;gap:9px;color:var(--text-dim);font-family:'Inter';font-size:13px}
+  .kw-load .spin{width:15px;height:15px;border:2px solid var(--line);border-top-color:#4fbfb2;border-radius:50%;animation:spin .8s linear infinite}
+  .kw-err{color:#cf6a48;font-family:'Inter';font-size:13px;line-height:1.5}
+
+  /* ---------- explain notepad (rolls down from the right) ---------- */
+  #explain{
+    --ex-bg:#191c23; --ex-line:#2c313d; --ex-ruled:rgba(210,180,135,.045);
+    --ex-head:#ece7dc; --ex-btn:#7f8794; --ex-btn-bg:#232730;
+    --ex-quote:#b9b6ad; --ex-quote-bd:#544f3f; --ex-text:#e6e2d8;
+    --ex-term:#e7b576; --ex-def:#e6e2d8; --ex-exp:#9ea08f;
+    --ex-kicker:#d6a35c; --ex-page:#7f8794;
+    --ex-bot-bg:#1e222b; --ex-bot-bd:#333a47; --ex-bot-kick:#e0b27a; --ex-bot-text:#eee9df;
+    --ex-mark-bg:rgba(224,164,88,.26); --ex-mark-text:#f6ecda; --ex-thumb:#2c313d;
+    position:fixed;left:0;top:0;width:470px;max-width:calc(100vw - 24px);max-height:min(78vh,680px);z-index:82;
+    background:var(--ex-bg);border:1px solid var(--ex-line);border-radius:18px;
+    background-image:repeating-linear-gradient(transparent,transparent 35px,var(--ex-ruled) 35px,var(--ex-ruled) 36px);
+    box-shadow:0 30px 70px -22px rgba(0,0,0,.72), 0 0 0 1px rgba(0,0,0,.2);
+    opacity:0;transform:translateY(-6px) scale(.985);transform-origin:top center;
+    transition:opacity .26s ease, transform .3s cubic-bezier(.33,0,.16,1);pointer-events:none;
+    display:flex;flex-direction:column;overflow:hidden}
+  #explain.light{
+    --ex-bg:#f5f0e6; --ex-line:#e1dac9; --ex-ruled:rgba(140,115,65,.085);
+    --ex-head:#2b2922; --ex-btn:#9b9281; --ex-btn-bg:#ece5d5;
+    --ex-quote:#5d564a; --ex-quote-bd:#d9ceb6; --ex-text:#2d2b23;
+    --ex-term:#9c6c20; --ex-def:#2d2b23; --ex-exp:#6f695b;
+    --ex-kicker:#ac7a2c; --ex-page:#9b9281;
+    --ex-bot-bg:#ece3d1; --ex-bot-bd:#ddd1b6; --ex-bot-kick:#a16f22; --ex-bot-text:#2d2b23;
+    --ex-mark-bg:rgba(218,158,80,.4); --ex-mark-text:#3a2a0c; --ex-thumb:#d9ceb6;
+    box-shadow:0 30px 70px -24px rgba(60,48,24,.42), 0 0 0 1px rgba(120,100,60,.08)}
+  #explain.open{opacity:1;transform:none;pointer-events:auto}
+  .ex-head{display:flex;align-items:center;gap:9px;padding:14px 16px 11px;border-bottom:1px solid var(--ex-line);flex:0 0 auto;
+    cursor:grab;touch-action:none;user-select:none}
+  .ex-head:active{cursor:grabbing}
+  .ex-head .grip{display:flex;flex-direction:column;gap:2px;margin-right:2px;opacity:.55}
+  .ex-head .grip i{display:block;width:13px;height:2px;border-radius:2px;background:var(--ex-btn)}
+  .ex-head .dot{width:6px;height:6px;border-radius:50%;background:var(--lamp);box-shadow:0 0 8px var(--lamp-glow)}
+  .ex-head h2{flex:1;font-family:'Atkinson Hyperlegible',sans-serif;font-weight:700;font-size:20px;color:var(--ex-head)}
+  .ex-head .exbtn{width:30px;height:30px;border:none;background:transparent;color:var(--ex-btn);border-radius:8px;cursor:pointer;
+    display:grid;place-items:center}
+  .ex-head .exbtn:hover{background:var(--ex-btn-bg);color:var(--ex-head)}
+  .ex-head .exbtn.x{font-size:20px;line-height:1}
+  .ex-head .exbtn svg{width:17px;height:17px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .ex-scroll{flex:1;min-height:0;overflow:auto;padding:22px 22px 26px;font-family:'Atkinson Hyperlegible',sans-serif}
+  .ex-scroll::-webkit-scrollbar{width:10px}
+  .ex-scroll::-webkit-scrollbar-thumb{background:var(--ex-thumb);border-radius:8px;border:2px solid var(--ex-bg)}
+  .ex-quote{font-family:'Atkinson Hyperlegible',sans-serif;font-size:15px;line-height:1.62;color:var(--ex-quote);
+    border-left:3px solid var(--ex-quote-bd);padding:5px 0 5px 15px;margin-bottom:22px}
+  .ex-quote .ex-mark{background:var(--ex-mark-bg);color:var(--ex-mark-text);border-radius:3px;padding:0 2px;
+    font-weight:700;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+  .ex-loading{display:flex;align-items:center;gap:11px;color:var(--ex-exp);font-size:14px;font-family:'Atkinson Hyperlegible',sans-serif}
+  .ex-loading .spin{width:18px;height:18px;border:2.5px solid var(--ex-line);border-top-color:var(--lamp);border-radius:50%;
+    animation:spin .9s linear infinite}
+  .ex-sec{margin-bottom:22px}
+  .ex-kicker{font-family:'Space Grotesk',monospace;font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;
+    color:var(--ex-kicker);margin-bottom:7px}
+  .ex-text{font-family:'Atkinson Hyperlegible',sans-serif;font-size:16px;line-height:1.66;color:var(--ex-text)}
+  .ex-concept{margin-bottom:15px;padding-bottom:14px;border-bottom:1px dashed var(--ex-line)}
+  .ex-concept:last-child{margin-bottom:0;padding-bottom:0;border-bottom:none}
+  .ex-cname{display:flex;align-items:center;gap:8px;font-family:'Atkinson Hyperlegible',sans-serif;font-weight:700;
+    font-size:16.5px;color:var(--ex-term);margin-bottom:5px}
+  .ex-cdot{width:9px;height:9px;border-radius:50%;background:var(--lamp);flex:0 0 auto;box-shadow:0 0 7px var(--lamp-glow)}
+  .ex-cdef{font-family:'Atkinson Hyperlegible',sans-serif;font-size:15.5px;line-height:1.58;color:var(--ex-def);margin-bottom:5px}
+  .ex-cexp{font-family:'Atkinson Hyperlegible',sans-serif;font-size:15px;line-height:1.58;color:var(--ex-exp)}
+  .ex-formula{margin-top:8px;font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:14px;
+    line-height:1.5;color:var(--ex-text);background:var(--ex-bot-bg);border:1px solid var(--ex-line);
+    border-radius:8px;padding:9px 12px;overflow-x:auto;white-space:pre-wrap}
+  .ex-learn{display:inline-block;margin-top:9px;font-family:'Atkinson Hyperlegible',sans-serif;font-size:13.5px;
+    font-weight:700;color:var(--ex-kicker);text-decoration:none;border-bottom:1px solid transparent}
+  .ex-learn:hover{border-bottom-color:var(--ex-kicker)}
+  .ex-reading{border-left:2px solid var(--ex-kicker);padding:2px 0 2px 14px;margin-bottom:20px}
+  .ex-reading .ex-text{font-size:15.5px}
+  .ex-rintro{font-family:'Atkinson Hyperlegible',sans-serif;font-size:15.5px;line-height:1.55;color:var(--ex-text);margin-bottom:13px}
+  .ex-rpoint{margin-bottom:12px}
+  .ex-rlabel{font-family:'Atkinson Hyperlegible',sans-serif;font-weight:700;font-size:14.5px;color:var(--ex-term);margin-bottom:2px;letter-spacing:.1px}
+  .ex-rtext{font-family:'Atkinson Hyperlegible',sans-serif;font-size:15px;line-height:1.5;color:var(--ex-exp)}
+  .ex-rex{margin-top:5px;font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:12.5px;line-height:1.5;
+    color:var(--ex-text);background:var(--ex-bot-bg);border:1px solid var(--ex-line);border-radius:7px;padding:6px 9px;white-space:pre-wrap}
+  .ex-rout{font-family:'Atkinson Hyperlegible',sans-serif;font-size:15.5px;line-height:1.55;color:var(--ex-text);margin-top:13px;padding-top:11px;border-top:1px dashed var(--ex-line)}
+  .ex-bottom{background:var(--ex-bot-bg);border:1px solid var(--ex-bot-bd);border-radius:12px;padding:13px 15px;margin-top:4px}
+  .ex-bottom .ex-kicker{color:var(--ex-bot-kick)}
+  .ex-bottom .ex-text{font-size:16px;color:var(--ex-bot-text)}
+  .ex-err{color:#cf6a48;font-size:14px;line-height:1.6;font-family:'Atkinson Hyperlegible',sans-serif}
+  .ex-err button{margin-top:12px;font-family:'Inter';font-size:13px;font-weight:600;color:#1b1305;background:var(--lamp);
+    border:none;height:36px;padding:0 16px;border-radius:9px;cursor:pointer}
+  .ex-foot{flex:0 0 auto;padding:12px 16px;border-top:1px solid var(--ex-line);background:var(--ex-bg)}
+  .ex-save{width:100%;height:42px;font-family:'Inter';font-size:14px;font-weight:600;color:var(--ink);
+    background:var(--lamp);border:none;border-radius:11px;cursor:pointer;transition:filter .15s}
+  .ex-save:hover{filter:brightness(1.07)}
+  .ex-save:disabled{background:var(--ex-btn-bg);color:var(--ex-btn);cursor:default;filter:none}
+  .ex-save.saved{background:transparent;border:1px solid var(--ex-line);color:var(--ex-kicker);cursor:default}
+  .ex-page{font-family:'Space Grotesk',monospace;font-size:11px;color:#9a8c70;margin-bottom:16px}
+
+  /* ---------- library drawer ---------- */
+  #scrim{position:fixed;inset:0;background:rgba(8,10,14,.5);z-index:75;display:none}
+  #scrim.show{display:block}
+  #library{position:fixed;top:0;right:0;bottom:0;width:360px;max-width:88vw;z-index:80;
+    background:var(--ink-soft);border-left:1px solid var(--line);
+    transform:translateX(102%);transition:transform .26s cubic-bezier(.4,0,.2,1);
+    display:flex;flex-direction:column;box-shadow:-20px 0 50px -20px rgba(0,0,0,.6)}
+  #library.open{transform:none}
+  .lib-head{display:flex;align-items:center;gap:10px;padding:16px 16px 12px}
+  .lib-head h2{font-family:'Spectral',serif;font-weight:600;font-size:19px;flex:1}
+  .lib-head .cnt{font-family:'Space Grotesk',monospace;font-size:12px;color:var(--text-dim);
+    background:var(--ink-softer);padding:2px 9px;border-radius:20px}
+  .lib-head .x{width:30px;height:30px;border-radius:8px;border:none;background:transparent;
+    color:var(--text-dim);cursor:pointer;display:grid;place-items:center;font-size:20px;line-height:1}
+  .lib-head .x:hover{background:var(--ink-softer);color:var(--text)}
+
+  .lib-tools{display:flex;gap:8px;align-items:center;padding:0 16px 12px}
+  .lib-tools input[type=text]{flex:1;background:var(--ink);border:1px solid var(--line);
+    color:var(--text);border-radius:9px;height:34px;padding:0 11px;font-size:13px;font-family:inherit}
+  .lib-tools input[type=text]::placeholder{color:var(--text-dimmer)}
+  .lib-tools input:focus{outline:none;border-color:var(--lamp)}
+  .toggle{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-dim);
+    cursor:pointer;user-select:none;white-space:nowrap}
+  .toggle input{accent-color:var(--lamp)}
+
+  #libList{flex:1;overflow:auto;padding:4px 12px 12px}
+  #libList::-webkit-scrollbar{width:10px}
+  #libList::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;border:2px solid var(--ink-soft)}
+
+  .item{display:flex;gap:10px;padding:11px 10px;border-radius:11px;cursor:pointer;
+    transition:background .14s;position:relative}
+  .item:hover{background:var(--ink)}
+  .item .bar{width:4px;border-radius:3px;flex:0 0 auto}
+  .item .body{flex:1;min-width:0}
+  .item .quote{font-family:'Spectral',serif;font-size:14px;line-height:1.42;color:var(--text);
+    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .item .meta{margin-top:6px;font-size:11px;color:var(--text-dimmer);
+    font-family:'Space Grotesk',monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item .del{position:absolute;top:8px;right:8px;width:26px;height:26px;border:none;
+    border-radius:7px;background:transparent;color:var(--text-dimmer);cursor:pointer;
+    display:none;place-items:center;transition:background .14s,color .14s}
+  .item:hover .del{display:grid}
+  .item .del:hover{background:#3a2326;color:#e8896f}
+  .item .del svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.8;fill:none;
+    stroke-linecap:round;stroke-linejoin:round}
+
+  .lib-empty{padding:40px 18px;text-align:center;color:var(--text-dimmer);font-size:13px;line-height:1.6}
+
+  .lib-foot{display:flex;gap:7px;padding:11px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .lib-foot button{flex:1;min-width:0;font-family:'Inter';font-size:12px;font-weight:500;
+    color:var(--text-dim);background:var(--ink);border:1px solid var(--line);height:32px;
+    border-radius:8px;cursor:pointer;transition:background .14s,color .14s,border-color .14s;white-space:nowrap}
+  .lib-foot button:hover{background:var(--ink-softer);color:var(--text)}
+  .lib-foot button.danger:hover{border-color:#6b3a3f;color:#e8896f}
+
+  /* ---------- empty / drop state ---------- */
+  #empty{position:absolute;inset:var(--bar-h) 0 0 0;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;padding:24px}
+  #empty .plate{max-width:440px;display:flex;flex-direction:column;align-items:center;gap:16px}
+  .sheet-mark{width:74px;height:92px;position:relative;margin-bottom:2px}
+  .sheet-mark span{position:absolute;width:58px;height:74px;border:1.5px solid var(--line);
+    border-radius:3px;background:linear-gradient(160deg,#20242e,#1a1e26)}
+  .sheet-mark span:nth-child(1){top:0;left:0;transform:rotate(-7deg)}
+  .sheet-mark span:nth-child(2){top:6px;left:10px;transform:rotate(4deg)}
+  .sheet-mark span:nth-child(3){top:12px;left:6px;transform:rotate(-1deg);border-color:var(--lamp);
+    box-shadow:0 0 22px var(--lamp-glow);background:linear-gradient(160deg,#272019,#1d1a14)}
+  .sheet-mark span:nth-child(3)::after{content:"";position:absolute;left:9px;right:9px;top:16px;height:1.5px;
+    background:var(--lamp);opacity:.5;border-radius:2px;
+    box-shadow:0 7px 0 var(--lamp),0 14px 0 var(--lamp),0 21px 0 var(--lamp),0 28px 0 var(--lamp)}
+  #empty h1{font-family:'Spectral',serif;font-weight:600;font-size:30px;letter-spacing:.2px;line-height:1.1}
+  #empty p{color:var(--text-dim);font-size:14.5px;line-height:1.6;max-width:370px}
+  #empty .cta{margin-top:6px;font-family:'Inter';font-size:14px;font-weight:500;color:var(--ink);
+    background:var(--lamp);border:none;height:42px;padding:0 22px;border-radius:11px;cursor:pointer;
+    transition:filter .15s,transform .05s}
+  #empty .cta:hover{filter:brightness(1.07)}
+  #empty .cta:active{transform:translateY(1px)}
+  #empty .cta:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  #empty .note{font-size:12px;color:var(--text-dimmer);margin-top:2px}
+  #empty .err{color:#e8896f;font-size:13px;min-height:18px}
+
+  body.dragging::after{content:"Drop to open";position:fixed;inset:14px;z-index:90;
+    border:2px dashed var(--lamp);border-radius:18px;display:grid;place-items:center;
+    font-family:'Spectral',serif;font-size:22px;color:var(--lamp);
+    background:rgba(22,25,31,.72);backdrop-filter:blur(3px);pointer-events:none}
+
+  /* toast */
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+    z-index:95;background:#11141a;border:1px solid var(--line);color:var(--text);
+    padding:11px 16px;border-radius:11px;font-size:13px;box-shadow:0 12px 30px -8px rgba(0,0,0,.7);
+    opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;max-width:90vw;text-align:center}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+  .hide{display:none!important}
+
+  /* library scope switcher + map button */
+  .lib-scope{padding:0 16px 10px}
+  .lib-scope select{width:100%;background:var(--ink);border:1px solid var(--line);color:var(--text);
+    border-radius:9px;height:36px;padding:0 10px;font-size:13px;font-family:inherit;cursor:pointer}
+  .lib-scope select:focus{outline:none;border-color:var(--lamp)}
+  .map-open{margin:0 16px 12px;height:40px;display:flex;align-items:center;justify-content:center;gap:9px;
+    font-family:'Inter';font-size:13.5px;font-weight:500;color:var(--ink);background:var(--lamp);border:none;
+    border-radius:10px;cursor:pointer;transition:filter .15s,transform .05s}
+  .map-open:hover{filter:brightness(1.07)}
+  .map-open:active{transform:translateY(1px)}
+  .map-open:disabled{background:var(--ink-softer);color:var(--text-dimmer);cursor:not-allowed;filter:none}
+  .map-open svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round}
+
+  /* ---------- concept map ---------- */
+  #map{position:fixed;inset:0;z-index:100;background:#13161c;display:none;flex-direction:column}
+  #map.open{display:flex}
+  #mapBar{height:var(--bar-h);display:flex;align-items:center;gap:14px;padding:0 16px;
+    background:var(--ink-soft);border-bottom:1px solid var(--line);flex:0 0 auto}
+  .mb-title{display:flex;align-items:center;gap:9px;min-width:0}
+  .mb-title .dot{width:6px;height:6px;border-radius:50%;background:var(--lamp);box-shadow:0 0 8px var(--lamp-glow)}
+  .mb-title b{font-family:'Spectral',serif;font-weight:600;font-size:18px}
+  .mb-title #mapDoc{color:var(--text-dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mb-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .mb-btn{font-family:'Inter';font-size:13px;font-weight:500;color:var(--text-dim);background:var(--ink);
+    border:1px solid var(--line);height:34px;padding:0 13px;border-radius:9px;cursor:pointer;
+    transition:background .14s,color .14s,border-color .14s}
+  .mb-btn:hover{background:var(--ink-softer);color:var(--text)}
+  .mb-btn.primary{background:var(--lamp);color:var(--ink);border:none}
+  .mb-btn.primary:hover{filter:brightness(1.07)}
+  .mb-zoom{font-family:'Space Grotesk',monospace;font-size:12.5px;color:var(--text-dim);min-width:42px;text-align:center}
+
+  .mb-seg{display:flex;background:var(--ink);border:1px solid var(--line);border-radius:9px;padding:2px;gap:2px}
+  .mb-seg .seg{font-family:'Inter';font-size:12.5px;font-weight:500;color:var(--text-dim);background:transparent;
+    border:none;height:28px;padding:0 14px;border-radius:7px;cursor:pointer;transition:background .14s,color .14s}
+  .mb-seg .seg:hover{color:var(--text)}
+  .mb-seg .seg.active{background:var(--ink-softer);color:var(--text)}
+  #map.view-outline .map-only{display:none}
+  #map.view-outline #mapCanvas{display:none}
+  #map.view-outline #mapOutline{display:block}
+
+  #mapOutline{position:absolute;top:var(--bar-h);left:0;right:0;bottom:0;overflow:auto;display:none;
+    padding:34px 22px 80px}
+  #mapOutline::-webkit-scrollbar{width:12px}
+  #mapOutline::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;border:3px solid #13161c}
+  .ol-wrap{max-width:780px;margin:0 auto}
+  .ol-doc{font-family:'Spectral',serif;font-size:13px;color:var(--text-dim);margin-bottom:22px;
+    padding-bottom:14px;border-bottom:1px solid var(--line)}
+  .ol-sec{margin-bottom:26px}
+  .ol-h{font-family:'Spectral',serif;font-weight:600;font-size:19px;color:var(--text);margin-bottom:12px;
+    display:flex;gap:11px;align-items:baseline}
+  .ol-h .olnum{font-family:'Space Grotesk',monospace;font-size:13px;color:var(--lamp);font-weight:500}
+  .ol-sub .ol-h{font-size:15px;color:var(--text-dim)}
+  .ol-sub{margin:14px 0 14px 22px;border-left:1px solid var(--line);padding-left:18px}
+  .ol-row{display:flex;gap:11px;padding:8px 10px;border-radius:9px;cursor:pointer;transition:background .14s;align-items:flex-start}
+  .ol-row:hover{background:var(--ink-soft)}
+  .ol-dot{width:9px;height:9px;border-radius:50%;margin-top:6px;flex:0 0 auto}
+  .ol-body{flex:1;min-width:0}
+  .ol-q{font-family:'Spectral',serif;font-size:14.5px;line-height:1.5;color:var(--text)}
+  .ol-meta{margin-top:3px;font-family:'Space Grotesk',monospace;font-size:10.5px;color:var(--text-dimmer);
+    display:flex;gap:8px}
+  .ol-role{color:var(--text-dim)}
+  .ol-empty{max-width:460px;margin:80px auto;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
+  .ol-empty .big{font-family:'Spectral',serif;font-size:19px;color:var(--text)}
+  .ol-empty .sub{color:var(--text-dim);font-size:14px;line-height:1.6}
+  .ol-empty button{font-family:'Inter';font-size:14px;font-weight:600;color:var(--ink);background:var(--lamp);
+    border:none;height:42px;padding:0 22px;border-radius:11px;cursor:pointer}
+  .ol-empty button:hover{filter:brightness(1.07)}
+
+  #mapCanvas{position:relative;flex:1;overflow:hidden;cursor:grab;
+    background-image:radial-gradient(circle, #20262f 1px, transparent 1px);
+    background-size:30px 30px;touch-action:none}
+  #mapCanvas.panning{cursor:grabbing}
+  #mapWorld{position:absolute;top:0;left:0;transform-origin:0 0;will-change:transform}
+  #mapEdges{position:absolute;top:0;left:0;overflow:visible;pointer-events:none}
+  #mapEdges path.edge{stroke:#566175;stroke-width:1.5;fill:none}
+  #mapEdges path.edge.relation{stroke:#7d8aa3;stroke-width:1.7;marker-end:url(#arrow)}
+  #mapEdges path.edge.member{stroke:#404a5c;stroke-width:1.3;stroke-dasharray:2 5;stroke-linecap:round}
+  #mapEdges path.hit{stroke:transparent;stroke-width:18;fill:none;pointer-events:stroke;cursor:pointer}
+  #mapEdges path.temp{stroke:var(--lamp);stroke-width:1.8;stroke-dasharray:5 4;fill:none}
+  #mapNodes,#mapLabels{position:absolute;top:0;left:0}
+
+  /* highlight cards — compact and quiet */
+  .mnode{position:absolute;width:158px;background:var(--ink-soft);border:1px solid var(--line);
+    border-left:3px solid var(--line);border-radius:9px;box-shadow:0 6px 16px -10px rgba(0,0,0,.55);
+    cursor:grab;user-select:none;touch-action:none;transition:border-color .14s,box-shadow .14s}
+  .mnode:hover{box-shadow:0 8px 20px -10px rgba(0,0,0,.7)}
+  .mnode.sel{box-shadow:0 0 0 2px var(--lamp),0 8px 20px -10px rgba(0,0,0,.7)}
+  .mnode .qt{padding:9px 10px 8px;font-family:'Spectral',serif;font-size:12px;line-height:1.38;color:var(--text);
+    display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .mnode .ft{display:flex;align-items:center;gap:6px;padding:0 8px 7px;height:0;overflow:hidden;
+    opacity:0;transition:opacity .12s}
+  .mnode:hover .ft,.mnode.sel .ft{height:auto;opacity:1}
+  .mnode .pg{font-family:'Space Grotesk',monospace;font-size:10.5px;color:var(--text-dim);
+    background:var(--ink);border:1px solid var(--line);border-radius:6px;padding:1px 7px;cursor:pointer}
+  .mnode .pg:hover{color:var(--lamp);border-color:var(--lamp)}
+  .mnode .nx{margin-left:auto;width:20px;height:20px;border:none;background:transparent;color:var(--text-dimmer);
+    border-radius:6px;cursor:pointer;font-size:15px;line-height:1;display:grid;place-items:center}
+  .mnode .nx:hover{background:var(--ink);color:#e8896f}
+
+  /* concept hubs — prominent, with a one-line gloss */
+  .mnode.concept{width:198px;background:linear-gradient(160deg,#3a2f1c,#272014);
+    border:1px solid #6b552c;border-left:1px solid #6b552c;border-radius:13px;
+    box-shadow:0 10px 26px -12px rgba(0,0,0,.7)}
+  .mnode.concept.sel{box-shadow:0 0 0 2px var(--lamp),0 10px 26px -12px rgba(0,0,0,.7)}
+  .mnode.concept .clab{padding:10px 13px 2px;font-family:'Spectral',serif;font-size:15px;font-weight:600;color:#ffdfa6;
+    line-height:1.2;outline:none;min-height:18px;word-break:break-word}
+  .mnode.concept .clab:empty::before{content:'Concept…';color:#a98a52}
+  .mnode.concept .csum{padding:0 13px 10px;font-family:'Inter';font-size:11.5px;line-height:1.42;color:#c9b89a}
+  .mnode.concept .cft{display:flex;justify-content:flex-end;padding:0 8px 6px;height:0;overflow:hidden;opacity:0;transition:opacity .12s}
+  .mnode.concept:hover .cft,.mnode.concept.sel .cft{height:auto;opacity:1}
+
+  .handle{position:absolute;right:-8px;top:50%;transform:translateY(-50%);width:15px;height:15px;
+    border-radius:50%;background:var(--lamp);border:2px solid var(--ink-soft);cursor:crosshair;
+    opacity:0;transition:opacity .14s,box-shadow .14s;z-index:2}
+  .mnode:hover .handle,.mnode.sel .handle{opacity:1}
+  .handle:hover{box-shadow:0 0 0 4px var(--lamp-glow)}
+  .mnode.drop-target{box-shadow:0 0 0 2px var(--lamp)}
+
+  .elabel{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:2px;
+    background:#13161c;border:1px solid var(--line);border-radius:8px;padding:1px 2px 1px 4px;max-width:180px}
+  .elabel .et{font-family:'Inter';font-size:11px;color:var(--text-dim);outline:none;min-width:14px;
+    padding:1px 3px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+  .elabel .et:empty::before{content:'relate';color:var(--text-dimmer)}
+  .elabel .et:focus{color:var(--text);background:var(--ink)}
+  .elabel .ex{width:15px;height:15px;border:none;background:transparent;color:var(--text-dimmer);cursor:pointer;
+    border-radius:4px;font-size:12px;line-height:1;display:grid;place-items:center}
+  .elabel .ex:hover{color:#e8896f}
+
+  .mb-btn.ai{background:var(--lamp);color:var(--ink);border:none;font-weight:600;display:flex;align-items:center;gap:6px}
+  .mb-btn.ai:hover{filter:brightness(1.07)}
+  .mb-btn.ai:disabled{opacity:.6;cursor:wait;filter:none}
+  .mb-btn.ai svg{width:15px;height:15px;fill:currentColor}
+
+  #mapLoading{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
+    gap:16px;background:rgba(19,22,28,.72);backdrop-filter:blur(2px);z-index:5}
+  #mapLoading.show{display:flex}
+  #mapLoading .spin{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--lamp);
+    border-radius:50%;animation:spin 1s linear infinite}
+  #mapLoading .msg{font-family:'Spectral',serif;font-size:15px;color:var(--text)}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  #mapHint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:90%;
+    font-size:12px;color:var(--text-dimmer);background:rgba(19,22,28,.85);border:1px solid var(--line);
+    padding:7px 14px;border-radius:20px;text-align:center;pointer-events:none}
+  #mapEmpty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;color:var(--text-dim);font-size:14px;text-align:center;padding:24px;pointer-events:none}
+  #mapEmpty .big{font-family:'Spectral',serif;font-size:19px;color:var(--text)}
+  #mapEmpty button{font-family:'Inter';font-size:14px;font-weight:600;color:var(--ink);background:var(--lamp);
+    border:none;height:42px;padding:0 22px;border-radius:11px;cursor:pointer;display:flex;align-items:center;gap:8px;
+    pointer-events:auto}
+  #mapEmpty button:hover{filter:brightness(1.07)}
+  #mapEmpty button svg{width:16px;height:16px;fill:currentColor}
+
+  /* API key modal */
+  #keyModal{position:fixed;inset:0;z-index:110;display:none;align-items:center;justify-content:center;
+    background:rgba(8,10,14,.6);backdrop-filter:blur(3px);padding:20px}
+  #keyModal.show{display:flex}
+  .km-card{width:420px;max-width:100%;background:var(--ink-soft);border:1px solid var(--line);
+    border-radius:16px;padding:22px;box-shadow:0 30px 70px -25px rgba(0,0,0,.8)}
+  .km-card h3{font-family:'Spectral',serif;font-size:20px;font-weight:600;margin-bottom:8px}
+  .km-card p{color:var(--text-dim);font-size:13px;line-height:1.55;margin-bottom:14px}
+  .km-card input{width:100%;background:var(--ink);border:1px solid var(--line);color:var(--text);
+    border-radius:10px;height:40px;padding:0 12px;font-size:13px;font-family:'Space Grotesk',monospace}
+  .km-card input:focus{outline:none;border-color:var(--lamp)}
+  .km-row{display:flex;align-items:center;gap:8px;margin-top:16px}
+  .km-row a{color:var(--lamp);font-size:12.5px;text-decoration:none}
+  .km-row a:hover{text-decoration:underline}
+  .km-ghost{font-family:'Inter';font-size:13px;color:var(--text-dim);background:transparent;border:1px solid var(--line);
+    height:36px;padding:0 14px;border-radius:9px;cursor:pointer}
+  .km-ghost:hover{background:var(--ink-softer);color:var(--text)}
+  .km-primary{font-family:'Inter';font-size:13px;font-weight:600;color:var(--ink);background:var(--lamp);border:none;
+    height:36px;padding:0 16px;border-radius:9px;cursor:pointer}
+  .km-primary:hover{filter:brightness(1.07)}
+
+  @media (max-width:640px){
+    .brand small{display:none}
+    .docname{display:none}
+    #viewer{padding:20px 8px 70px}
+    #empty h1{font-size:25px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    #viewer{scroll-behavior:auto}
+    #progress,#library,#toast,#explain{transition:none}
+    .page .hl.flash{animation:none}
+  }
+</style>
+</head>
+<body>
+  <div id="progress"></div>
+
+  <header id="bar">
+    <div class="brand"><span class="dot"></span><b>Quire</b><small>read · highlight · collect</small></div>
+    <div class="docname" id="docname">No document open</div>
+    <div class="controls">
+      <div class="pagebox"><b id="curPage">—</b> / <span id="totPage">—</span></div>
+      <div class="divider"></div>
+      <button class="tool" id="zoomOut" title="Zoom out (−)" aria-label="Zoom out">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="8" y1="11" x2="14" y2="11"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg></button>
+      <span class="zoomlabel" id="zoomLabel">100%</span>
+      <button class="tool" id="zoomIn" title="Zoom in (+)" aria-label="Zoom in">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/><line x1="20" y1="20" x2="16.5" y2="16.5"/></svg></button>
+      <button class="tool" id="fitWidth" title="Fit width (0)" aria-label="Fit to width">
+        <svg viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12"/><polyline points="7 8 3 12 7 16"/><polyline points="17 8 21 12 17 16"/></svg></button>
+      <div class="divider"></div>
+      <button class="tool" id="libBtn" title="Library (L)" aria-label="Open library">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10v16H5.5A1.5 1.5 0 0 1 4 18.5z"/><path d="M10 4h4.5A1.5 1.5 0 0 1 16 5.5v13a1.5 1.5 0 0 1-1.5 1.5H10"/><line x1="19" y1="6" x2="19" y2="20"/></svg>
+        <span class="badge" id="libBadge">0</span></button>
+      <button class="open" id="openBtn">Open</button>
+    </div>
+  </header>
+
+  <section id="empty">
+    <div class="plate">
+      <div class="sheet-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h1>Read, highlight, collect</h1>
+      <p>Open a PDF, then select any words to highlight them. Every highlight is saved to your library — a running collection you can search, revisit, and export.</p>
+      <button class="cta" id="emptyOpen">Choose a PDF</button>
+      <div class="err" id="emptyErr"></div>
+      <div class="note">Files are read on this device only. Nothing is uploaded.</div>
+    </div>
+  </section>
+
+  <main id="viewer" class="hide" tabindex="0" aria-label="Document pages"></main>
+
+  <!-- selection popover -->
+  <div id="popover" role="menu" aria-label="Highlight">
+    <div class="po-list">
+      <button class="po-opt" data-color="purple"><span class="sw" style="background:#cdb4f6"></span>Argument</button>
+      <button class="po-opt" data-color="blue"><span class="sw" style="background:#bcd9ff"></span>Key word</button>
+      <button class="po-opt" data-color="green"><span class="sw" style="background:#b6f0bf"></span>Evidence</button>
+    </div>
+    <div class="po-hr"></div>
+    <button class="po-explain po-define" id="poDefine"><svg viewBox="0 0 24 24"><path d="M4 5h11a3 3 0 0 1 3 3v11a3 3 0 0 0-3-3H4z"/><path d="M20 5h-1a3 3 0 0 0-3 3v8"/></svg>Define</button>
+    <button class="po-explain" id="poExplain"><svg viewBox="0 0 24 24"><path d="M12 2l1.9 5.6L19.5 9l-4.5 3.3L16.5 18 12 14.7 7.5 18l1.5-5.7L4.5 9l5.6-1.4z"/></svg>Explain this</button>
+  </div>
+
+  <!-- keyword definition popup -->
+  <div id="kwpop" aria-label="Definition"></div>
+
+  <!-- library -->
+  <div id="scrim"></div>
+  <aside id="library" aria-label="Highlight library">
+    <div class="lib-head">
+      <h2>Library</h2><span class="cnt" id="libCount">0</span>
+      <button class="x" id="libClose" aria-label="Close library">×</button>
+    </div>
+    <div class="lib-scope">
+      <select id="libScopeSel" aria-label="Choose document"></select>
+    </div>
+    <button id="mapBtn" class="map-open">
+      <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="7" r="2.4"/><circle cx="12" cy="18" r="2.4"/><line x1="7.6" y1="7" x2="10.6" y2="16.4"/><line x1="16.7" y1="8.6" x2="13.2" y2="16.6"/><line x1="8.3" y1="6.4" x2="15.6" y2="6.7"/></svg>
+      Concept map
+    </button>
+    <div class="lib-tools">
+      <input type="text" id="libFilter" placeholder="Search highlights…">
+    </div>
+    <div id="libList"></div>
+    <div class="lib-foot">
+      <button id="expPdf">PDF + highlights</button>
+      <button id="expJson">Export JSON</button>
+      <button id="expMd">Export .md</button>
+      <button id="impBtn">Import</button>
+      <button id="clearBtn" class="danger">Clear all</button>
+    </div>
+  </aside>
+
+  <!-- concept map -->
+  <div id="map" aria-label="Concept map">
+    <div id="mapBar">
+      <div class="mb-title"><span class="dot"></span><b id="mapHeading">Concept map</b><span id="mapDoc"></span></div>
+      <div class="mb-seg">
+        <button id="segMap" class="seg active">Map</button>
+        <button id="segOutline" class="seg">Outline</button>
+      </div>
+      <div class="mb-actions">
+        <button id="mapAi" class="mb-btn ai"><svg viewBox="0 0 24 24"><path d="M12 2l1.9 5.6L19.5 9l-4.5 3.3L16.5 18 12 14.7 7.5 18l1.5-5.7L4.5 9l5.6-1.4z"/></svg><span id="mapAiLabel">Auto-map with AI</span></button>
+        <button id="mapAddConcept" class="mb-btn map-only">+ Concept</button>
+        <button id="mapShowHidden" class="mb-btn map-only hide">Show hidden</button>
+        <button id="mapFit" class="mb-btn map-only">Fit</button>
+        <button id="mapKey" class="mb-btn" title="AI key (for downloaded copies)">Key</button>
+        <span class="mb-zoom map-only" id="mapZoom">100%</span>
+        <button id="mapClose" class="mb-btn primary">Done</button>
+      </div>
+    </div>
+    <div id="mapCanvas">
+      <div id="mapWorld">
+        <svg id="mapEdges" width="8000" height="8000">
+          <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" fill="#7d8aa3"/></marker></defs>
+        </svg>
+        <div id="mapNodes"></div>
+        <div id="mapLabels"></div>
+      </div>
+      <div id="mapLoading"><div class="spin"></div><div class="msg" id="mapLoadMsg">Thinking…</div></div>
+      <div id="mapHint">Drag the ◦ handle on a card to another card to connect them. Double-click empty space to add a concept. Drag the background to pan, scroll to zoom.</div>
+    </div>
+    <div id="mapOutline"></div>
+  </div>
+
+  <!-- API key modal (for downloaded / standalone copies) -->
+  <div id="keyModal">
+    <div class="km-card">
+      <h3>Use AI in your browser</h3>
+      <p id="keyMsg"></p>
+      <input id="keyInput" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+      <div class="km-row">
+        <a id="keyLink" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Get an API key ↗</a>
+        <span style="flex:1"></span>
+        <button id="keyClear" class="km-ghost">Remove</button>
+        <button id="keyCancel" class="km-ghost">Cancel</button>
+        <button id="keySave" class="km-primary">Save &amp; generate</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- explain notepad -->
+  <aside id="explain" aria-label="Explain">
+    <div class="ex-head"><span class="grip"><i></i><i></i><i></i></span><span class="dot"></span><h2>Explain</h2>
+      <button class="exbtn" id="exTheme" aria-label="Toggle light or dark" title="Light / dark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" fill="currentColor" stroke="none"/></svg></button>
+      <button class="exbtn x" id="exClose" aria-label="Close">×</button></div>
+    <div class="ex-scroll">
+      <div class="ex-quote" id="exQuote"></div>
+      <div class="ex-body" id="exBody"></div>
+    </div>
+    <div class="ex-foot"><button class="ex-save" id="exSave" disabled>Save quote &amp; explanation</button></div>
+  </aside>
+
+  <div id="toast"></div>
+  <input type="file" id="fileInput" accept="application/pdf,.pdf" class="hide">
+  <input type="file" id="importInput" accept="application/json,.json" class="hide">
+
+<script>
+(function(){
+  "use strict";
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const MIN = .5, MAX = 3.0, STEP = .15;
+  // Solid colors; multiply blending keeps the ink black and only tints the paper.
+  // active palette: three colors, three sentence roles. (old yellow/pink kept only so pre-existing highlights still render)
+  const COLORS = { purple:'#cdb4f6', blue:'#bcd9ff', green:'#b6f0bf', yellow:'#ffe27a', pink:'#ffc1da' };
+  const ROLES = { purple:'Argument', blue:'Key word', green:'Evidence' };
+  const EXPLAIN_HL = '#ffd49a'; // amber wash used for saved-explanation highlights
+  const KEYWORD_HL = '#c9efe8'; // soft teal wash used for defined keyword highlights
+
+  const $ = id => document.getElementById(id);
+  const els = {
+    viewer:$('viewer'), empty:$('empty'), emptyErr:$('emptyErr'), progress:$('progress'),
+    docname:$('docname'), curPage:$('curPage'), totPage:$('totPage'), zoomLabel:$('zoomLabel'),
+    input:$('fileInput'), importInput:$('importInput'), popover:$('popover'),
+    library:$('library'), scrim:$('scrim'), libList:$('libList'), libCount:$('libCount'),
+    libBadge:$('libBadge'), libFilter:$('libFilter'), libScopeSel:$('libScopeSel'),
+    mapBtn:$('mapBtn'), toast:$('toast'),
+    map:$('map'), mapCanvas:$('mapCanvas'), mapWorld:$('mapWorld'), mapEdges:$('mapEdges'),
+    mapNodes:$('mapNodes'), mapLabels:$('mapLabels'), mapDoc:$('mapDoc'), mapZoom:$('mapZoom'),
+    mapShowHidden:$('mapShowHidden'), mapAi:$('mapAi'), mapLoading:$('mapLoading'), mapLoadMsg:$('mapLoadMsg'),
+    keyModal:$('keyModal'), mapOutline:$('mapOutline'), explain:$('explain'), kwpop:$('kwpop'),
+  };
+
+  let pdf=null, dims=[], wrappers=[], scale=1, total=0, currentPdfBytes=null;
+  let renderTask={}, renderState={}, raf=null, gen=0;
+  let entries=[], currentDocId=null, currentDocName='';
+  let pendingCap=null, tipShown=false;
+  let libScope='ALL';          // which document's library is shown
+  let maps={};                 // per-doc concept maps, keyed by docId
+
+  /* ---------------- persistent storage ---------------- */
+  const STORE_KEY='quire-library-v1';
+  const MAPS_KEY='quire-maps-v1';
+  const hasStore = !!(window.storage && typeof window.storage.get==='function');
+  async function loadLibrary(){
+    if(!hasStore) return;
+    try{ const r=await window.storage.get(STORE_KEY); if(r&&r.value) entries=JSON.parse(r.value)||[]; }
+    catch(_){ /* nothing saved yet */ }
+    try{ const m=await window.storage.get(MAPS_KEY); if(m&&m.value) maps=JSON.parse(m.value)||{}; }
+    catch(_){ /* nothing saved yet */ }
+  }
+  async function persist(){
+    if(!hasStore) return;
+    try{ await window.storage.set(STORE_KEY, JSON.stringify(entries)); }
+    catch(e){ console.warn('Quire: save failed', e); }
+  }
+  async function persistMaps(){
+    if(!hasStore) return;
+    try{ await window.storage.set(MAPS_KEY, JSON.stringify(maps)); }
+    catch(e){ console.warn('Quire: map save failed', e); }
+  }
+  const uid = () => Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+
+  /* ---------------- file handling ---------------- */
+  const pick = () => els.input.click();
+  $('openBtn').addEventListener('click', pick);
+  $('emptyOpen').addEventListener('click', pick);
+  els.input.addEventListener('change', e=>{ const f=e.target.files[0]; if(f) loadFile(f); els.input.value=''; });
+
+  let dragDepth=0;
+  window.addEventListener('dragenter', e=>{ e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+  window.addEventListener('dragover',  e=>e.preventDefault());
+  window.addEventListener('dragleave', e=>{ e.preventDefault(); if(--dragDepth<=0) document.body.classList.remove('dragging'); });
+  window.addEventListener('drop', e=>{ e.preventDefault(); dragDepth=0; document.body.classList.remove('dragging');
+    const f=e.dataTransfer.files[0]; if(f) loadFile(f); });
+
+  function loadFile(file){
+    if(file.type!=='application/pdf' && !/\.pdf$/i.test(file.name)){
+      els.emptyErr.textContent="That's not a PDF. Try a file ending in .pdf."; return;
+    }
+    els.emptyErr.textContent='';
+    const fr=new FileReader();
+    fr.onload=()=>openDocument(new Uint8Array(fr.result), file.name, file.size);
+    fr.onerror=()=>{ els.emptyErr.textContent="Couldn't read that file. Try another."; };
+    fr.readAsArrayBuffer(file);
+  }
+
+  /* ---------------- open + lay out ---------------- */
+  async function openDocument(data, name, size){
+    gen++;
+    for(const k in renderTask){ try{ renderTask[k].cancel(); }catch(_){} }
+    renderTask={}; renderState={}; els.viewer.innerHTML=''; wrappers=[]; dims=[];
+    els.docname.textContent='Opening…';
+    currentPdfBytes = (data && data.slice) ? data.slice() : null; // copy for annotated export (PDF.js may detach the original)
+    try{ pdf=await pdfjsLib.getDocument({data}).promise; }
+    catch(err){
+      els.empty.classList.remove('hide'); els.viewer.classList.add('hide');
+      els.emptyErr.textContent="This PDF couldn't be opened. It may be corrupted or password-protected.";
+      els.docname.textContent='No document open'; return;
+    }
+    total=pdf.numPages;
+    currentDocName=name;
+    currentDocId = name+'::'+(size||0)+'::'+total;
+    libScope = currentDocId;
+    els.docname.textContent=name; els.docname.classList.add('has');
+    els.totPage.textContent=total; els.curPage.textContent=1;
+
+    for(let i=1;i<=total;i++){
+      const page=await pdf.getPage(i);
+      const vp=page.getViewport({scale:1});
+      dims[i-1]={w:vp.width,h:vp.height};
+    }
+    scale=clampScale(fitWidthScale());
+    buildPlaceholders();
+    els.empty.classList.add('hide'); els.viewer.classList.remove('hide');
+    els.viewer.scrollTop=0; layout(); renderVisible(); updateZoomLabel();
+    refreshLibraryUI();
+    els.viewer.focus();
+    if(!tipShown){ tipShown=true; setTimeout(()=>showToast('Select any text to highlight it and save to your library.'),500); }
+  }
+
+  function buildPlaceholders(){
+    const frag=document.createDocumentFragment();
+    for(let i=0;i<total;i++){
+      const w=document.createElement('div');
+      w.className='page'; w.dataset.i=i;
+      const sk=document.createElement('div'); sk.className='skeleton'; sk.textContent='·';
+      const num=document.createElement('div'); num.className='num'; num.textContent=(i+1);
+      w.appendChild(sk); w.appendChild(num);
+      frag.appendChild(w); wrappers[i]=w;
+    }
+    els.viewer.appendChild(frag);
+  }
+
+  /* ---------------- sizing ---------------- */
+  function fitWidthScale(){ const avail=els.viewer.clientWidth-40; const w=dims[0]?dims[0].w:612; return avail/w; }
+  const clampScale = s => Math.max(MIN, Math.min(MAX, s));
+  function layout(){ for(let i=0;i<total;i++){ const d=dims[i]; if(!d) continue;
+    wrappers[i].style.width=(d.w*scale)+'px'; wrappers[i].style.height=(d.h*scale)+'px'; } }
+
+  /* ---------------- rendering ---------------- */
+  async function renderPage(i){
+    if(renderState[i]==='pending'||renderState[i]==='done'||renderTask[i]) return;
+    renderState[i]='pending'; const myGen=gen;
+    const page=await pdf.getPage(i+1);
+    if(myGen!==gen){ if(renderState[i]==='pending') renderState[i]=undefined; return; }
+
+    const vpRender=page.getViewport({scale:scale*DPR});
+    const vpCss=page.getViewport({scale:scale});
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.floor(vpRender.width); canvas.height=Math.floor(vpRender.height);
+    canvas.style.width=(dims[i].w*scale)+'px'; canvas.style.height=(dims[i].h*scale)+'px';
+    const ctx=canvas.getContext('2d',{alpha:false});
+    const task=page.render({canvasContext:ctx, viewport:vpRender});
+    renderTask[i]=task;
+    try{
+      await task.promise;
+      if(myGen!==gen) return;
+      const w=wrappers[i];
+      const sk=w.querySelector('.skeleton'); if(sk) sk.remove();
+      const oldc=w.querySelector('canvas'); if(oldc) oldc.remove();
+      const oldt=w.querySelector('.textLayer'); if(oldt) oldt.remove();
+      w.insertBefore(canvas, w.firstChild);
+
+      // text layer (selectable)
+      try{
+        const tc=await page.getTextContent();
+        if(myGen!==gen) return;
+        const tl=document.createElement('div');
+        tl.className='textLayer';
+        tl.style.width=(dims[i].w*scale)+'px'; tl.style.height=(dims[i].h*scale)+'px';
+        tl.style.setProperty('--scale-factor', scale);
+        const t2=pdfjsLib.renderTextLayer({textContentSource:tc, textContent:tc, container:tl, viewport:vpCss, textDivs:[]});
+        await t2.promise;
+        if(myGen!==gen) return;
+        w.insertBefore(tl, w.querySelector('.num'));
+      }catch(_){ /* page without extractable text */ }
+
+      drawHighlights(i);
+      renderState[i]='done';
+    }catch(_){ /* cancelled */ }
+    finally{ delete renderTask[i]; if(renderState[i]==='pending') renderState[i]=undefined; }
+  }
+
+  function clearRender(i){
+    if(renderTask[i]){ try{ renderTask[i].cancel(); }catch(_){} delete renderTask[i]; }
+    renderState[i]=undefined;
+    const w=wrappers[i]; if(!w) return;
+    const c=w.querySelector('canvas'); if(c) c.remove();
+    const t=w.querySelector('.textLayer'); if(t) t.remove();
+    w.querySelectorAll('.hl').forEach(el=>el.remove());
+    if(!w.querySelector('.skeleton')){
+      const sk=document.createElement('div'); sk.className='skeleton'; sk.textContent='·';
+      w.insertBefore(sk, w.querySelector('.num'));
+    }
+  }
+
+  function renderVisible(){
+    const top=els.viewer.scrollTop, bottom=top+els.viewer.clientHeight;
+    const margin=els.viewer.clientHeight, center=top+els.viewer.clientHeight/2;
+    let bestPage=1, bestDist=Infinity;
+    for(let i=0;i<total;i++){
+      const w=wrappers[i], t=w.offsetTop, b=t+w.offsetHeight;
+      if(b>=top-margin && t<=bottom+margin) renderPage(i);
+      const d=Math.abs((t+w.offsetHeight/2)-center);
+      if(d<bestDist){ bestDist=d; bestPage=i+1; }
+    }
+    els.curPage.textContent=bestPage;
+    const max=els.viewer.scrollHeight-els.viewer.clientHeight;
+    els.progress.style.width=((max>0?els.viewer.scrollTop/max:0)*100).toFixed(2)+'%';
+  }
+  els.viewer.addEventListener('scroll', ()=>{ if(raf) return;
+    raf=requestAnimationFrame(()=>{ raf=null; renderVisible(); }); hidePopover(); });
+
+  /* ---------------- zoom ---------------- */
+  function applyZoom(newScale){
+    const prevMax=els.viewer.scrollHeight-els.viewer.clientHeight;
+    const ratio=prevMax>0?els.viewer.scrollTop/prevMax:0;
+    scale=clampScale(newScale); gen++;
+    for(let i=0;i<total;i++) clearRender(i);
+    layout();
+    const newMax=els.viewer.scrollHeight-els.viewer.clientHeight;
+    els.viewer.scrollTop=ratio*newMax;
+    renderVisible(); updateZoomLabel();
+  }
+  const updateZoomLabel = () => els.zoomLabel.textContent=Math.round(scale*100)+'%';
+  $('zoomIn').addEventListener('click', ()=>pdf&&applyZoom(scale+STEP));
+  $('zoomOut').addEventListener('click', ()=>pdf&&applyZoom(scale-STEP));
+  $('fitWidth').addEventListener('click', ()=>pdf&&applyZoom(fitWidthScale()));
+  els.viewer.addEventListener('wheel', e=>{ if(!pdf||!(e.ctrlKey||e.metaKey)) return;
+    e.preventDefault(); applyZoom(scale+(e.deltaY<0?STEP:-STEP)); }, {passive:false});
+
+  /* ---------------- selection + highlight ---------------- */
+  function captureSelection(){
+    const sel=window.getSelection();
+    if(!sel||sel.rangeCount===0||sel.isCollapsed) return null;
+    const text=sel.toString().replace(/\s+/g,' ').trim();
+    if(!text) return null;
+    const range=sel.getRangeAt(0);
+    let node=range.commonAncestorContainer; if(node.nodeType===3) node=node.parentElement;
+    let pageEl=node&&node.closest?node.closest('.page'):null;
+    if(!pageEl){ let sc=range.startContainer; if(sc.nodeType===3) sc=sc.parentElement;
+      pageEl=sc&&sc.closest?sc.closest('.page'):null; }
+    if(!pageEl) return null;
+    const i=+pageEl.dataset.i, pr=pageEl.getBoundingClientRect();
+    const raw=[...range.getClientRects()]
+      .filter(r=>r.width>1&&r.height>1&&r.top>=pr.top-2&&r.bottom<=pr.bottom+2)
+      .map(r=>({x:(r.left-pr.left)/scale,y:(r.top-pr.top)/scale,w:r.width/scale,h:r.height/scale}));
+    if(!raw.length) return null;
+    const rects=mergeByLine(raw);
+    const ar=range.getBoundingClientRect();
+    return {pageIndex:i, text, rects, anchor:{top:ar.top,left:ar.left,width:ar.width}};
+  }
+
+  // Combine the many little per-word rects into one band per line, then close
+  // the small leading gaps between consecutive lines for a clean continuous mark.
+  function mergeByLine(rects, tight){
+    const lines=[];
+    for(const r of rects.slice().sort((a,b)=>a.y-b.y||a.x-b.x)){
+      let L=null;
+      for(const ln of lines){
+        const overlap=Math.min(r.y+r.h, ln.b)-Math.max(r.y, ln.t);
+        if(overlap > 0.4*Math.min(r.h, ln.b-ln.t)){ L=ln; break; }
+      }
+      if(L){ L.l=Math.min(L.l,r.x); L.r=Math.max(L.r,r.x+r.w); L.t=Math.min(L.t,r.y); L.b=Math.max(L.b,r.y+r.h); }
+      else lines.push({l:r.x, r:r.x+r.w, t:r.y, b:r.y+r.h});
+    }
+    lines.sort((a,b)=>a.t-b.t);
+    if(!tight){ // close small inter-line gaps for one continuous band (highlights only, not keywords)
+      for(let k=0;k<lines.length-1;k++){
+        const gap=lines[k+1].t-lines[k].b, lh=lines[k].b-lines[k].t;
+        if(gap>0 && gap < lh*0.9){ const mid=(lines[k].b+lines[k+1].t)/2; lines[k].b=mid; lines[k+1].t=mid; }
+      }
+    }
+    return lines.map(ln=>({x:ln.l, y:ln.t, w:ln.r-ln.l, h:ln.b-ln.t}));
+  }
+
+  function onSelectEnd(){ setTimeout(()=>{ const cap=captureSelection();
+    if(cap){ pendingCap=cap; showPopover(); } }, 0); }
+  els.viewer.addEventListener('mouseup', onSelectEnd);
+  els.viewer.addEventListener('touchend', onSelectEnd);
+
+  function showPopover(){
+    const a=pendingCap.anchor;
+    els.popover.classList.add('show');
+    const pw=els.popover.offsetWidth, ph=els.popover.offsetHeight;
+    let left=a.left+a.width/2-pw/2;
+    left=Math.max(8, Math.min(window.innerWidth-pw-8, left));
+    let top=a.top-ph-10; if(top<58) top=a.top+24;
+    els.popover.style.left=left+'px'; els.popover.style.top=top+'px';
+  }
+  function hidePopover(){ els.popover.classList.remove('show'); }
+  document.addEventListener('mousedown', e=>{ if(!els.popover.contains(e.target)) hidePopover(); });
+
+  function applyColor(color){
+    if(pendingCap) createHighlight(pendingCap, color);
+    window.getSelection().removeAllRanges(); hidePopover(); pendingCap=null;
+  }
+  els.popover.querySelectorAll('.po-opt').forEach(opt=>{
+    opt.addEventListener('click', ()=>applyColor(opt.dataset.color));
+  });
+  $('poExplain').addEventListener('click', ()=>{ const cap=pendingCap; hidePopover();
+    if(cap) explainSelection(cap); });
+  $('poDefine').addEventListener('click', ()=>{ const cap=pendingCap; hidePopover();
+    window.getSelection().removeAllRanges();
+    if(cap) defineSelection(cap); });
+
+  function createHighlight(cap, color){
+    const e={ id:uid(), docId:currentDocId, docName:currentDocName, page:cap.pageIndex+1,
+      color, role:ROLES[color]||'', text:cap.text, rects:cap.rects, created:Date.now() };
+    entries.unshift(e); persist(); drawHighlights(cap.pageIndex); refreshLibraryUI();
+    showToast('Saved as '+(ROLES[color]||'highlight').toLowerCase());
+  }
+
+  /* ---------------- keyword "Define" ---------------- */
+  // Locate a verbatim term inside a rendered page's text layer and return page-space rects.
+  function escRe(s){ return String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+  // a keyword should be a short noun / noun-phrase, not a sentence or clause
+  function goodTerm(t){ t=String(t||'').trim();
+    if(t.length<2 || t.length>64) return false;
+    if(t.split(/\s+/).length>6) return false;
+    if(/[.!?;:]/.test(t.slice(0,-1)) || /[.!?;:]$/.test(t)) return false;
+    if(/\b(is|are|was|were|be|will|would|should|can|could|has|have|had|do|does|did)\b/i.test(t)) return false; // looks like a clause
+    return true;
+  }
+  function findTermRects(pi, term, band){
+    const w=wrappers[pi]; if(!w) return [];
+    const tl=w.querySelector('.textLayer'); if(!tl) return [];
+    const pr=w.getBoundingClientRect();
+    const walker=document.createTreeWalker(tl, NodeFilter.SHOW_TEXT, null);
+    const nodes=[]; let full=''; let n;
+    while(n=walker.nextNode()){ nodes.push({node:n, start:full.length, len:n.nodeValue.length}); full+=n.nodeValue; }
+    if(!full) return [];
+    let re; try{ re=new RegExp(escRe(term.trim()).replace(/\s+/g,'\\s+'), 'gi'); }catch(_){ return []; }
+    const locate=(pos)=>{ for(const it of nodes){ if(pos>=it.start && pos<=it.start+it.len) return {node:it.node, offset:pos-it.start}; } return null; };
+    const rectsFor=(idx,len)=>{
+      const a=locate(idx), b=locate(idx+len); if(!a||!b) return [];
+      const range=document.createRange();
+      try{ range.setStart(a.node,a.offset); range.setEnd(b.node,b.offset); }catch(_){ return []; }
+      const raw=[...range.getClientRects()].filter(r=>r.width>1&&r.height>1)
+        .map(r=>({x:(r.left-pr.left)/scale, y:(r.top-pr.top)/scale, w:r.width/scale, h:r.height/scale}));
+      return mergeByLine(raw, true);
+    };
+    let m, first=null;
+    while((m=re.exec(full))){
+      const rects=rectsFor(m.index, m[0].length);
+      if(rects.length){
+        if(!band) return rects;
+        const cy=rects[0].y + rects[0].h/2;
+        if(cy>=band.top-3 && cy<=band.bottom+3) return rects;
+        if(!first) first=rects;
+      }
+      if(m.index===re.lastIndex) re.lastIndex++;
+    }
+    return first||[];
+  }
+  function bandOf(rects){ if(!rects||!rects.length) return null;
+    let t=Infinity,b=-Infinity; for(const r of rects){ t=Math.min(t,r.y); b=Math.max(b,r.y+r.h); } return {top:t,bottom:b}; }
+
+  function createKeyword(pi, term, rects, def, parent){
+    const key=(def.term||term||'').toLowerCase();
+    const dup=entries.find(e=>e.kind==='keyword' && e.docId===currentDocId && e.page===pi+1 &&
+      ((e.def&&e.def.term)||e.text||'').toLowerCase()===key);
+    if(dup){ dup.def=def; if(rects&&rects.length) dup.rects=rects; persist();
+      if(wrappers[pi]) drawHighlights(pi); return dup; }
+    const e={ id:uid(), docId:currentDocId, docName:currentDocName, page:pi+1, kind:'keyword',
+      color:null, text:def.term||term, rects:rects||[], def, parent:parent||null, created:Date.now() };
+    entries.unshift(e); persist();
+    if(wrappers[pi]) drawHighlights(pi);
+    return e;
+  }
+
+  // pull the sentence containing the term plus ~2 sentences on each side
+  function contextAround(pageText, term){
+    if(!pageText) return '';
+    const parts = pageText.match(/[^.!?]+[.!?]+|\S[^.!?]*$/g) || [pageText];
+    const t=(term||'').toLowerCase().trim();
+    let hit=-1; for(let i=0;i<parts.length;i++){ if(t && parts[i].toLowerCase().includes(t)){ hit=i; break; } }
+    if(hit<0) return pageText.slice(0,700);
+    return parts.slice(Math.max(0,hit-2), Math.min(parts.length, hit+3)).join(' ').trim();
+  }
+  async function defineSelection(cap){
+    const anchor=cap.anchor;
+    showKeywordPopup({loading:true, term:cap.text}, anchor);
+    let j;
+    try{
+      const pageText=await getPageText(cap.pageIndex);
+      const ctx=contextAround(pageText, cap.text).slice(0,1200);
+      // PUBLIC BUILD: generic define prompt (same JSON shape). Tune to taste.
+      const system='You define a single term for a reader. Respond with ONLY minified JSON.';
+      const prompt='Term: "'+cap.text.slice(0,140).replace(/"/g,"'")+'"\n\n'+
+        'Context:\n"""'+ctx+'"""\n\n'+
+        'Return ONLY minified JSON: {'+
+        '"term":"the term, tidied",'+
+        '"definition":"a one-sentence definition as used here",'+
+        '"example":"one short example, or empty string if not useful"}';
+      const data=await callClaude({ model:'claude-sonnet-4-6', max_tokens:450, system, messages:[{role:'user',content:prompt}] });
+      let text=(data.content||[]).map(b=>b.text||'').join('').trim();
+      const s=text.indexOf('{'), en=text.lastIndexOf('}'); if(s>=0&&en>s) text=text.slice(s,en+1);
+      j=JSON.parse(text);
+    }catch(err){
+      if(err&&err.message==='NO_KEY'){ hideKeywordPopup(); if(typeof showKeyModal==='function') showKeyModal(true); return; }
+      showKeywordPopup({error:true}, anchor); return;
+    }
+    const def={ term:(j.term||cap.text||'').trim(), definition:(j.definition||'').trim(), example:(j.example||'').trim() };
+    createKeyword(cap.pageIndex, cap.text, cap.rects, def, null);
+    refreshLibraryUI();
+    showKeywordPopup(def, anchor);
+  }
+
+  function showKeywordPopup(def, anchor){
+    const k=els.kwpop;
+    if(def.loading){ k.innerHTML='<div class="kw-load"><span class="spin"></span>Defining…</div>'; }
+    else if(def.error){ k.innerHTML='<div class="kw-err">Couldn’t fetch a definition. Try again.</div>'; }
+    else{
+      let h='<div class="kw-term">'+escHtml(def.term||'')+'</div>';
+      if(def.definition) h+='<div class="kw-row"><span class="d">—</span><span class="t">'+escHtml(def.definition)+'</span></div>';
+      if(def.example) h+='<div class="kw-row"><span class="d">—</span><span class="t kw-eg"><em>e.g.</em>'+escHtml(def.example)+'</span></div>';
+      k.innerHTML=h;
+    }
+    k.classList.add('show');
+    const pw=k.offsetWidth, ph=k.offsetHeight;
+    let left=(anchor.left||0)+((anchor.width||0)/2)-pw/2;
+    left=Math.max(10, Math.min(window.innerWidth-pw-10, left));
+    let top=(anchor.top||0)-ph-10; if(top<58) top=(anchor.top||0)+(anchor.height||22)+10;
+    k.style.left=left+'px'; k.style.top=top+'px';
+  }
+  function hideKeywordPopup(){ els.kwpop.classList.remove('show'); }
+  document.addEventListener('mousedown', e=>{
+    if(els.kwpop.contains(e.target)) return;
+    if(e.target.classList && e.target.classList.contains('keyword')) return;
+    hideKeywordPopup();
+  });
+
+  /* ---------------- explain notepad ---------------- */
+  const pageTextCache={};
+  async function getPageText(pi){
+    if(pageTextCache[pi]!=null) return pageTextCache[pi];
+    try{ const page=await pdf.getPage(pi+1); const tc=await page.getTextContent();
+      const t=tc.items.map(it=>it.str).join(' ').replace(/\s+/g,' ').trim();
+      pageTextCache[pi]=t; return t; }
+    catch(_){ pageTextCache[pi]=''; return ''; }
+  }
+  function placeExplain(anchor){
+    const el=els.explain, w=el.offsetWidth||470, h=Math.min(el.offsetHeight||440, window.innerHeight-24);
+    let left, top;
+    if(anchor && anchor.left!=null){
+      left=anchor.left + (anchor.width||0) + 18;                 // prefer to the right of the selection
+      if(left + w > window.innerWidth-12) left=anchor.left - w - 18;  // else to the left
+      top=(anchor.top!=null?anchor.top:90) - 6;
+    } else { left=window.innerWidth - w - 24; top=84; }
+    left=Math.max(12, Math.min(window.innerWidth - w - 12, left));
+    top=Math.max(12, Math.min(window.innerHeight - h - 12, top));
+    el.style.left=left+'px'; el.style.top=top+'px';
+  }
+  function clampExplain(){
+    const el=els.explain, w=el.offsetWidth, h=el.offsetHeight;
+    let left=parseFloat(el.style.left)||0, top=parseFloat(el.style.top)||0;
+    left=Math.max(10, Math.min(window.innerWidth - w - 10, left));
+    top=Math.max(10, Math.min(window.innerHeight - h - 10, top));
+    el.style.left=left+'px'; el.style.top=top+'px';
+  }
+  function openExplainPanel(anchor){ els.explain.classList.add('open'); placeExplain(anchor); }
+  function closeExplainPanel(){ els.explain.classList.remove('open'); }
+  // drag the notepad by its header
+  (function(){
+    const head=els.explain.querySelector('.ex-head'); if(!head) return;
+    let dragging=false, sx=0, sy=0, ox=0, oy=0;
+    head.addEventListener('pointerdown', e=>{
+      if(e.target.closest('button')) return;
+      dragging=true; try{ head.setPointerCapture(e.pointerId); }catch(_){}
+      const r=els.explain.getBoundingClientRect(); ox=r.left; oy=r.top; sx=e.clientX; sy=e.clientY;
+      els.explain.style.transition='none'; document.body.style.userSelect='none';
+    });
+    head.addEventListener('pointermove', e=>{
+      if(!dragging) return;
+      const w=els.explain.offsetWidth, h=els.explain.offsetHeight;
+      let nx=ox+(e.clientX-sx), ny=oy+(e.clientY-sy);
+      nx=Math.max(6, Math.min(window.innerWidth - w - 6, nx));
+      ny=Math.max(6, Math.min(window.innerHeight - h - 6, ny));
+      els.explain.style.left=nx+'px'; els.explain.style.top=ny+'px';
+    });
+    const end=()=>{ if(!dragging) return; dragging=false; els.explain.style.transition=''; document.body.style.userSelect=''; };
+    head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+  })();
+  $('exClose').addEventListener('click', closeExplainPanel);
+  function getExTheme(){ try{ return localStorage.getItem('quire-ex-theme')||'dark'; }catch(_){ return 'dark'; } }
+  function setExTheme(t){ els.explain.classList.toggle('light', t==='light'); try{ localStorage.setItem('quire-ex-theme', t); }catch(_){ } }
+  $('exTheme').addEventListener('click', ()=> setExTheme(els.explain.classList.contains('light')?'dark':'light'));
+  setExTheme(getExTheme());
+
+  let currentExplain=null;
+  function setSaveState(state){
+    const b=$('exSave'); b.classList.toggle('saved', state==='saved');
+    if(state==='saved'){ b.disabled=true; b.textContent='✓ Saved to library'; }
+    else if(state==='ready'){ b.disabled=false; b.textContent='Save quote & explanation'; }
+    else { b.disabled=true; b.textContent='Save quote & explanation'; }
+  }
+  async function saveExplain(){
+    if(!currentExplain || currentExplain.saved) return;
+    const cap=currentExplain.cap;
+    const e={ id:uid(), docId:cap.docId||currentDocId, docName:cap.docName||currentDocName,
+      page:cap.pageIndex+1, kind:'explain', color:null, role:'', text:cap.text, rects:cap.rects||[],
+      explain:currentExplain.j, created:Date.now() };
+    entries.unshift(e); persist();
+    currentExplain.saved=true; setSaveState('saved');
+    // turn each explained concept into a keyword highlight on the page (reusing the explanation's content)
+    let kw=0;
+    if(e.docId===currentDocId){
+      const pi=e.page-1, band=bandOf(cap.rects);
+      try{ await renderPage(pi); }catch(_){}
+      const cs=(currentExplain.j && Array.isArray(currentExplain.j.concepts))?currentExplain.j.concepts:[];
+      for(const c of cs){
+        if(!c || !c.term || !goodTerm(c.term)) continue;
+        const rects=findTermRects(pi, c.term, band);
+        if(!rects.length) continue;
+        createKeyword(pi, c.term, rects, { term:c.term, definition:c.definition||'', example:c.explain||'' }, e.id);
+        kw++;
+      }
+      if(wrappers[pi]) drawHighlights(pi);
+    }
+    refreshLibraryUI();
+    showToast('Saved — bracket on p.'+e.page+(kw?(' · '+kw+' keyword'+(kw>1?'s':'')):''));
+  }
+  function reopenSavedExplain(e){
+    closeLibrary();
+    const cap={ text:e.text, pageIndex:(e.page||1)-1, rects:e.rects||[], docId:e.docId, docName:e.docName };
+    currentExplain={ j:e.explain, cap, saved:true };
+    openExplainPanel(); renderExplain(e.explain, cap); setSaveState('saved');
+  }
+  $('exSave').addEventListener('click', saveExplain);
+
+  let explainSeq=0;
+  async function explainSelection(cap){
+    const seq=++explainSeq;
+    currentExplain=null; setSaveState('disabled');
+    $('exQuote').textContent=cap.text;
+    $('exBody').innerHTML='<div class="ex-page">p.'+(cap.pageIndex+1)+' · '+currentDocName+'</div>'+
+      '<div class="ex-loading"><span class="spin"></span>Reading the passage in context…</div>';
+    openExplainPanel(cap.anchor);
+    const ctx=(await getPageText(cap.pageIndex)).slice(0,2800);
+    // ── PUBLIC BUILD ──────────────────────────────────────────────────────────
+    // The detailed prompt engineering used in the full app is intentionally NOT
+    // included here. Below is a minimal, generic prompt that returns the same JSON
+    // shape the UI expects. Tune it to taste.
+    const system=
+'You explain a highlighted passage from a document for a reader. Use the page text for context. '+
+'Return ONLY minified JSON, no prose or markdown.';
+    const prompt=
+'Document: "'+currentDocName.replace(/\.pdf$/i,'')+'"\n\n'+
+'Page text (context):\n"""'+ctx+'"""\n\n'+
+'Highlighted passage:\n"""'+cap.text.slice(0,1000)+'"""\n\n'+
+'Return ONLY minified JSON of exactly this shape:\n'+
+'{"concepts":[{'+
+'"term":"a short noun phrase copied verbatim from the passage, or omit",'+
+'"definition":"a one-sentence definition",'+
+'"explain":"a short plain-language explanation, with an example if useful",'+
+'"formula":"plain-text formula if relevant, else empty string",'+
+'"learn":"a short search query if relevant, else empty string"'+
+'}],'+
+'"reading":{'+
+'"intro":"a short framing line, or empty string",'+
+'"points":[{"label":"a short heading","text":"a short explanation","example":"optional short example, else empty string"}],'+
+'"outro":"a short takeaway line, or empty string"'+
+'},'+
+'"bottomline":"one short sentence summarizing the passage."}';
+    // ──────────────────────────────────────────────────────────────────────────
+    try{
+      const data=await callClaude({ model:'claude-sonnet-4-6', max_tokens:1400, system, messages:[{role:'user', content:prompt}] });
+      if(seq!==explainSeq) return;
+      let text=(data.content||[]).map(b=>b.text||'').join('').trim();
+      text=text.replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
+      const s=text.indexOf('{'), e=text.lastIndexOf('}'); if(s>=0&&e>s) text=text.slice(s,e+1);
+      const j=JSON.parse(text);
+      renderExplain(j, cap);
+      currentExplain={ j, cap:{text:cap.text, pageIndex:cap.pageIndex, rects:cap.rects, docId:currentDocId, docName:currentDocName}, saved:false };
+      setSaveState('ready');
+    }catch(err){
+      if(seq!==explainSeq) return;
+      if(err.message==='NO_KEY'||err.message==='BAD_KEY'){
+        $('exBody').innerHTML='<div class="ex-err">Explain needs an Anthropic API key when this file runs outside the Claude app.'+
+          '<br><button id="exKeyBtn">Add a key</button></div>';
+        $('exKeyBtn').addEventListener('click', ()=>showKeyModal(true));
+      } else {
+        $('exBody').innerHTML='<div class="ex-err">Couldn’t generate an explanation. Please try again.</div>';
+      }
+    }
+  }
+  function escHtml(s){ return String(s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+  function highlightConcepts(text, terms){
+    // find each term in the ORIGINAL text (case-insensitive, whitespace-flexible), then wrap non-overlapping ranges
+    const ranges=[];
+    (terms||[]).forEach(tm=>{ tm=String(tm||'').trim(); if(tm.length<2) return;
+      let re; try{ re=new RegExp(escRe(tm).replace(/\s+/g,'\\s+'),'i'); }catch(_){ return; }
+      const m=re.exec(text); if(!m) return;
+      const a=m.index, b=m.index+m[0].length;
+      if(!ranges.some(r=>a<r[1]&&b>r[0])) ranges.push([a,b]);
+    });
+    ranges.sort((a,b)=>a[0]-b[0]);
+    let out='', pos=0;
+    for(const [a,b] of ranges){ out+=escHtml(text.slice(pos,a))+'<mark class="ex-mark">'+escHtml(text.slice(a,b))+'</mark>'; pos=b; }
+    out+=escHtml(text.slice(pos));
+    return out;
+  }
+  function renderExplain(j, cap){
+    const raw = Array.isArray(j.concepts)?j.concepts:[];
+    const concepts = raw.map(c=> typeof c==='string'?{term:c}:c).filter(c=>c&&c.term);
+    $('exQuote').innerHTML = highlightConcepts(cap.text, concepts.map(c=>c.term));
+    let html='<div class="ex-page">p.'+(cap.pageIndex+1)+' · '+escHtml(cap.docName||currentDocName)+'</div>';
+    if(concepts.length){
+      html+='<div class="ex-sec"><div class="ex-kicker">What it means</div>';
+      for(const c of concepts){
+        let block='<div class="ex-cname"><span class="ex-cdot"></span>'+escHtml(c.term)+'</div>'+
+          (c.definition?'<div class="ex-cdef">'+escHtml(c.definition)+'</div>':'')+
+          (c.explain?'<div class="ex-cexp">'+escHtml(c.explain)+'</div>':'');
+        if(c.formula && String(c.formula).trim()) block+='<div class="ex-formula">'+escHtml(c.formula)+'</div>';
+        if(c.learn && String(c.learn).trim()){
+          const q=encodeURIComponent(String(c.learn).trim());
+          block+='<a class="ex-learn" href="https://www.google.com/search?q='+q+'" target="_blank" rel="noopener noreferrer">Read more about “'+escHtml(c.learn)+'” ↗</a>';
+        }
+        html+='<div class="ex-concept">'+block+'</div>';
+      }
+      html+='</div>';
+    }
+    const rd=j.reading;
+    if(rd){
+      let inner='';
+      if(typeof rd==='string'){ inner='<div class="ex-text">'+escHtml(rd)+'</div>'; }
+      else {
+        if(rd.intro) inner+='<div class="ex-rintro">'+escHtml(rd.intro)+'</div>';
+        (Array.isArray(rd.points)?rd.points:[]).forEach(p=>{ if(!p) return;
+          inner+='<div class="ex-rpoint">'+
+            (p.label?'<div class="ex-rlabel">'+escHtml(p.label)+'</div>':'')+
+            (p.text?'<div class="ex-rtext">'+escHtml(p.text)+'</div>':'')+
+            (p.example&&String(p.example).trim()?'<div class="ex-rex">'+escHtml(p.example)+'</div>':'')+'</div>';
+        });
+        if(rd.outro) inner+='<div class="ex-rout">'+escHtml(rd.outro)+'</div>';
+      }
+      if(inner) html+='<div class="ex-sec ex-reading"><div class="ex-kicker">Reading it</div>'+inner+'</div>';
+    }
+    const hasReading = rd && (typeof rd==='string' ? rd : (rd.intro || (rd.points&&rd.points.length) || rd.outro));
+    if(j.bottomline) html+='<div class="ex-sec ex-bottom"><div class="ex-kicker">Bottom line</div>'+
+      '<div class="ex-text">'+escHtml(j.bottomline)+'</div></div>';
+    if(!concepts.length && !hasReading && !j.bottomline) html+='<div class="ex-err">No explanation returned. Try again.</div>';
+    $('exBody').innerHTML=html;
+    if(els.explain.classList.contains('open')) clampExplain();
+  }
+
+  function drawHighlights(i){
+    const w=wrappers[i]; if(!w||!w.querySelector('canvas')) return;
+    w.querySelectorAll('.hl,.exbracket').forEach(el=>el.remove());
+    const num=w.querySelector('.num');
+    for(const e of entries){
+      if(e.docId!==currentDocId||e.page!==i+1) continue;
+      if(e.explain){ drawBracket(w, num, e); continue; }          // explanation → margin bracket
+      const isKw = e.kind==='keyword';
+      if(!isKw && !e.color) continue;                              // skip anything undrawable
+      for(const r of (e.rects||[])){
+        const d=document.createElement('div'); d.className='hl'+(isKw?' keyword':'');
+        d.style.left=(r.x*scale)+'px'; d.style.top=(r.y*scale)+'px';
+        d.style.width=(r.w*scale)+'px'; d.style.height=(r.h*scale)+'px';
+        d.style.background=isKw?KEYWORD_HL:(COLORS[e.color]||COLORS.yellow); d.dataset.id=e.id;
+        if(isKw){ d.title=(e.def&&e.def.term)||'Definition';
+          d.addEventListener('click', ev=>{ ev.stopPropagation(); showKeywordPopup(e.def, rectAnchor(ev.currentTarget)); }); }
+        w.insertBefore(d, num);
+      }
+    }
+  }
+  function drawBracket(w, num, e){
+    const rs=e.rects||[]; if(!rs.length) return;
+    let top=Infinity, bot=-Infinity, left=Infinity;
+    for(const r of rs){ top=Math.min(top,r.y); bot=Math.max(bot,r.y+r.h); left=Math.min(left,r.x); }
+    const bw=7, gap=6;
+    let bx=(left*scale)-gap-bw; if(bx<2) bx=2;
+    const d=document.createElement('div'); d.className='exbracket'; d.dataset.id=e.id;
+    d.style.left=bx+'px'; d.style.top=(top*scale)+'px';
+    d.style.height=((bot-top)*scale)+'px'; d.style.width=bw+'px';
+    d.title='View explanation';
+    d.addEventListener('click', ev=>{ ev.stopPropagation(); reopenSavedExplain(e); });
+    w.insertBefore(d, num);
+  }
+  function rectAnchor(el){ const r=el.getBoundingClientRect(); return {top:r.top, left:r.left, width:r.width}; }
+
+  function deleteEntry(id){
+    const e=entries.find(x=>x.id===id);
+    // deleting an explanation also removes the keyword marks it generated
+    const alsoChildren = e && e.explain;
+    entries=entries.filter(x=> x.id!==id && !(alsoChildren && x.parent===id)); persist();
+    // remove this node from its document's map (position, edges, hidden flag)
+    if(e && maps[e.docId]){
+      const m=maps[e.docId];
+      if(m.pos) delete m.pos[id];
+      if(m.hidden) m.hidden=m.hidden.filter(h=>h!==id);
+      if(m.edges) m.edges=m.edges.filter(ed=>ed.from!==id && ed.to!==id);
+      persistMaps();
+      if(mapOpen && e.docId===currentDocId) renderMap();
+    }
+    if(e&&e.docId===currentDocId&&wrappers[e.page-1]) drawHighlights(e.page-1);
+    refreshLibraryUI();
+  }
+
+  async function jumpTo(e){
+    if(e.docId!==currentDocId){ showToast('Open “'+e.docName+'” to see this highlight.'); return; }
+    closeLibrary();
+    const pi=e.page-1, w=wrappers[pi]; if(!w) return;
+    els.viewer.scrollTop=Math.max(0, w.offsetTop-40);
+    await renderPage(pi); drawHighlights(pi);
+    setTimeout(()=>{ const hls=w.querySelectorAll('.hl[data-id="'+e.id+'"]');
+      hls.forEach(h=>{ h.classList.remove('flash'); void h.offsetWidth; h.classList.add('flash'); }); }, 120);
+  }
+
+  /* ---------------- library UI ---------------- */
+  function openLibrary(){ els.library.classList.add('open'); els.scrim.classList.add('show'); refreshLibraryUI(); }
+  function closeLibrary(){ els.library.classList.remove('open'); els.scrim.classList.remove('show'); }
+  $('libBtn').addEventListener('click', ()=> els.library.classList.contains('open')?closeLibrary():openLibrary());
+  $('libClose').addEventListener('click', closeLibrary);
+  els.scrim.addEventListener('click', closeLibrary);
+  els.libFilter.addEventListener('input', refreshLibraryUI);
+  els.libScopeSel.addEventListener('change', ()=>{ libScope=els.libScopeSel.value; refreshLibraryUI(); });
+  els.mapBtn.addEventListener('click', openMap);
+
+  // distinct documents that have highlights, plus the open one
+  function isChildKw(e){ return e.kind==='keyword' && e.parent; }   // auto keyword derived from an explanation
+  function docList(){
+    const m=new Map();
+    for(const e of entries){ if(isChildKw(e)) continue; const d=m.get(e.docId)||{id:e.docId,name:e.docName,n:0}; d.n++; m.set(e.docId,d); }
+    if(currentDocId && !m.has(currentDocId)) m.set(currentDocId,{id:currentDocId,name:currentDocName,n:0});
+    return [...m.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  function scopeEntries(){
+    if(libScope==='ALL') return entries;
+    return entries.filter(e=>e.docId===libScope);
+  }
+  function visibleEntries(){
+    const q=(els.libFilter.value||'').toLowerCase().trim();
+    return scopeEntries().filter(e=>!isChildKw(e)).filter(e=>!q || e.text.toLowerCase().includes(q) || (e.docName||'').toLowerCase().includes(q));
+  }
+  function emptyMsg(t){ const d=document.createElement('div'); d.className='lib-empty'; d.textContent=t; return d; }
+
+  function refreshScopeSelect(){
+    const docs=docList(); const sel=els.libScopeSel;
+    sel.innerHTML='';
+    const all=document.createElement('option'); all.value='ALL';
+    all.textContent='All documents ('+entries.filter(e=>!isChildKw(e)).length+')'; sel.appendChild(all);
+    for(const d of docs){
+      const o=document.createElement('option'); o.value=d.id;
+      o.textContent=d.name+' ('+d.n+')'+(d.id===currentDocId?'  ·  open':''); sel.appendChild(o);
+    }
+    if(![...sel.options].some(o=>o.value===libScope)) libScope = currentDocId||'ALL';
+    sel.value=libScope;
+  }
+
+  function refreshLibraryUI(){
+    const n=entries.filter(e=>!isChildKw(e)).length;
+    els.libBadge.textContent=n; els.libBadge.classList.toggle('show', n>0);
+    refreshScopeSelect();
+    const list=visibleEntries();
+    els.libCount.textContent=list.length;
+    // map button only acts on the open document
+    els.mapBtn.disabled = !currentDocId;
+    els.libList.innerHTML='';
+    if(!n){ els.libList.appendChild(emptyMsg('Highlights you save will collect here. Select text in a PDF to begin.')); return; }
+    if(!list.length){ els.libList.appendChild(emptyMsg('No highlights in this view yet.')); return; }
+    const showDoc = (libScope==='ALL');
+    for(const e of list){
+      const isEx = !!e.explain, isKw = e.kind==='keyword';
+      const item=document.createElement('div'); item.className='item';
+      const bar=document.createElement('div'); bar.className='bar';
+      bar.style.background = isEx ? 'var(--lamp)' : isKw ? KEYWORD_HL : (COLORS[e.color]||COLORS.yellow);
+      if(isEx) bar.style.opacity='.6';
+      const body=document.createElement('div'); body.className='body';
+      const q=document.createElement('div'); q.className='quote';
+      q.textContent = isKw ? (e.def&&e.def.definition ? e.text+' — '+e.def.definition : e.text) : e.text;
+      const meta=document.createElement('div'); meta.className='meta';
+      const tag = isEx ? 'explained' : isKw ? 'keyword' : (ROLES[e.color]||'');
+      meta.textContent=(showDoc?(e.docName||'PDF')+' · ':'')+(tag?tag+' · ':'')+'p.'+e.page;
+      body.appendChild(q); body.appendChild(meta);
+      const del=document.createElement('button'); del.className='del'; del.title='Delete';
+      del.innerHTML='<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
+      del.addEventListener('click', ev=>{ ev.stopPropagation(); deleteEntry(e.id); });
+      item.appendChild(bar); item.appendChild(body); item.appendChild(del);
+      item.addEventListener('click', ()=>{
+        if(isEx) return reopenSavedExplain(e);
+        if(isKw) return jumpToKeyword(e);
+        jumpTo(e);
+      });
+      els.libList.appendChild(item);
+    }
+  }
+  async function jumpToKeyword(e){
+    if(e.docId!==currentDocId){ showToast('Open “'+e.docName+'” to see this keyword.'); return; }
+    closeLibrary();
+    const pi=e.page-1, w=wrappers[pi]; if(!w) return;
+    els.viewer.scrollTop=Math.max(0, w.offsetTop-40);
+    await renderPage(pi); drawHighlights(pi);
+    setTimeout(()=>{ const hl=w.querySelector('.hl.keyword[data-id="'+e.id+'"]');
+      if(hl){ hl.classList.add('flash'); showKeywordPopup(e.def, rectAnchor(hl)); } }, 160);
+  }
+
+  /* ---------------- export / import / clear ---------------- */
+  function download(name, text, mime){
+    const blob=new Blob([text],{type:mime}); const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a);
+    a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  }
+
+  /* ---- export the open PDF with highlights burned in ---- */
+  function ensurePdfLib(){
+    if(window.PDFLib) return Promise.resolve(window.PDFLib);
+    return new Promise((res,rej)=>{
+      const s=document.createElement('script');
+      s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
+      s.onload=()=> window.PDFLib ? res(window.PDFLib) : rej(new Error('load failed'));
+      s.onerror=()=> rej(new Error('load failed'));
+      document.head.appendChild(s);
+    });
+  }
+  function hexToRgb01(hex){
+    let h=(hex||'#ffe27a').replace('#',''); if(h.length===3) h=h.split('').map(c=>c+c).join('');
+    const n=parseInt(h,16); return { r:((n>>16)&255)/255, g:((n>>8)&255)/255, b:(n&255)/255 };
+  }
+  // pdf-lib annotation logic shared by the worker and the main-thread fallback
+  const EXPORT_DRAW_FN = function(lib, doc, mine, colors){
+    const { rgb, BlendMode }=lib;
+    const hex=(h)=>{ h=(h||'#ffe27a').replace('#',''); if(h.length===3) h=h.split('').map(c=>c+c).join(''); const n=parseInt(h,16); return {r:((n>>16)&255)/255,g:((n>>8)&255)/255,b:(n&255)/255}; };
+    const pages=doc.getPages();
+    for(const e of mine){
+      const pg=pages[e.page-1]; if(!pg) continue;
+      const ph=pg.getHeight();
+      if(e.explain){
+        const rs=e.rects||[]; if(!rs.length) continue;
+        let top=Infinity,bot=-Infinity,left=Infinity;
+        for(const r of rs){ top=Math.min(top,r.y); bot=Math.max(bot,r.y+r.h); left=Math.min(left,r.x); }
+        const c=hex(colors.EXPLAIN_HL); const bx=Math.max(2,left-7);
+        pg.drawRectangle({ x:bx, y:ph-bot, width:2.2, height:(bot-top), color:rgb(c.r,c.g,c.b), opacity:1 });
+        continue;
+      }
+      if(e.kind==='keyword'){
+        const c=hex('#2a968c');
+        for(const r of (e.rects||[])) pg.drawRectangle({ x:r.x, y:ph-r.y-r.h, width:r.w, height:1.6, color:rgb(c.r,c.g,c.b), opacity:.9 });
+        continue;
+      }
+      const c=hex((colors.COLORS[e.color])||colors.COLORS.yellow);
+      for(const r of (e.rects||[])){
+        const opt={ x:r.x, y:ph-r.y-r.h, width:r.w, height:r.h, color:rgb(c.r,c.g,c.b), opacity:1 };
+        if(BlendMode) opt.blendMode=BlendMode.Multiply;
+        pg.drawRectangle(opt);
+      }
+    }
+  };
+
+  /* ---- incremental update: append real PDF annotation objects (fast; file size doesn't matter) ---- */
+  function tailText(bytes, n){ return new TextDecoder('latin1').decode(bytes.subarray(Math.max(0, bytes.length-n))); }
+  function lastStartxref(bytes){
+    const s=tailText(bytes, 2048); const i=s.lastIndexOf('startxref'); if(i<0) return null;
+    const m=/startxref\s+(\d+)/.exec(s.slice(i)); return m?parseInt(m[1],10):null;
+  }
+  function lastSize(bytes){
+    const s=tailText(bytes, 4096); let m, last=null, re=/\/Size\s+(\d+)/g; while((m=re.exec(s))) last=parseInt(m[1],10); return last;
+  }
+  async function buildIncrementalAnnotations(origBytes, mine){
+    const lib=await ensurePdfLib();
+    const { PDFDocument, PDFName, PDFArray, PDFDict, PDFRef, PDFNumber, PDFHexString }=lib;
+    const doc=await PDFDocument.load(origBytes, { ignoreEncryption:true, updateMetadata:false });
+    if(doc.isEncrypted) throw new Error('encrypted');
+    const ctx=doc.context;
+    const rootRef=ctx.trailerInfo && ctx.trailerInfo.Root; if(!rootRef) throw new Error('no root');
+    const prev=lastStartxref(origBytes); if(prev==null) throw new Error('no startxref');
+    let maxObj=0; for(const [ref] of ctx.enumerateIndirectObjects()){ if(ref.objectNumber>maxObj) maxObj=ref.objectNumber; }
+    const parsedSize=lastSize(origBytes);
+    let nextObj=Math.max(maxObj, parsedSize?parsedSize-1:0)+1;
+
+    const name=(s)=>PDFName.of(s), num=(n)=>PDFNumber.of(n), txt=(s)=>PDFHexString.fromText(String(s||''));
+    const arrNum=(a)=>{ const x=PDFArray.withContext(ctx); a.forEach(v=>x.push(num(v))); return x; };
+    const mdate='D:'+new Date().toISOString().replace(/[-:T]/g,'').slice(0,14)+'Z';
+
+    function annotDictFor(e, ph, pageRef){
+      const d=PDFDict.withContext(ctx);
+      d.set(name('Type'), name('Annot')); d.set(name('P'), pageRef);
+      d.set(name('F'), num(4)); d.set(name('M'), txt(mdate)); d.set(name('T'), txt('Quire'));
+      if(e.explain){
+        const rs=e.rects||[]; if(!rs.length) return null;
+        let top=Infinity,bot=-Infinity,left=Infinity;
+        for(const r of rs){ top=Math.min(top,r.y); bot=Math.max(bot,r.y+r.h); left=Math.min(left,r.x); }
+        const bx=Math.max(2,left-7), c=hexToRgb01(EXPLAIN_HL);
+        d.set(name('Subtype'), name('Square'));
+        d.set(name('Rect'), arrNum([bx, ph-bot, bx+4, ph-top]));
+        d.set(name('IC'), arrNum([c.r,c.g,c.b])); d.set(name('C'), arrNum([c.r,c.g,c.b]));
+        const bs=PDFDict.withContext(ctx); bs.set(name('W'), num(0)); d.set(name('BS'), bs);
+        d.set(name('Contents'), txt((e.explain&&e.explain.bottomline)||'Explanation'));
+        return d;
+      }
+      const quads=[]; let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+      for(const r of (e.rects||[])){
+        const l=r.x, rr=r.x+r.w, tp=ph-r.y, bt=ph-(r.y+r.h);
+        quads.push(l,tp, rr,tp, l,bt, rr,bt);
+        x0=Math.min(x0,l); x1=Math.max(x1,rr); y0=Math.min(y0,bt); y1=Math.max(y1,tp);
+      }
+      if(!quads.length) return null;
+      d.set(name('Rect'), arrNum([x0,y0,x1,y1])); d.set(name('QuadPoints'), arrNum(quads));
+      if(e.kind==='keyword'){
+        const c=hexToRgb01('#2a968c'), def=e.def||{};
+        d.set(name('Subtype'), name('Underline')); d.set(name('C'), arrNum([c.r,c.g,c.b]));
+        d.set(name('Contents'), txt(((def.term?def.term+' — ':'')+(def.definition||'')+(def.example?'  e.g. '+def.example:''))||'Keyword'));
+      } else {
+        const c=hexToRgb01(COLORS[e.color]||COLORS.yellow);
+        d.set(name('Subtype'), name('Highlight')); d.set(name('C'), arrNum([c.r,c.g,c.b])); d.set(name('CA'), num(0.4));
+        d.set(name('Contents'), txt(ROLES[e.color]||'Highlight'));
+      }
+      return d;
+    }
+
+    const writeObjs=[]; const byPage=new Map();
+    for(const e of mine){ (byPage.get(e.page)||byPage.set(e.page,[]).get(e.page)).push(e); }
+    for(const [pageNo, list] of byPage){
+      let page; try{ page=doc.getPage(pageNo-1); }catch(_){ continue; }
+      const node=page.node, pageRef=page.ref, ph=page.getHeight(); const newRefs=[];
+      for(const e of list){ const dict=annotDictFor(e, ph, pageRef); if(!dict) continue;
+        const aref=PDFRef.of(nextObj++, 0); writeObjs.push({num:aref.objectNumber, gen:0, obj:dict}); newRefs.push(aref); }
+      if(!newRefs.length) continue;
+      const arr=PDFArray.withContext(ctx);
+      const prior=node.get(PDFName.of('Annots'));
+      if(prior){ let pa=(prior&&prior.asArray)?prior:null; if(!pa){ try{ pa=ctx.lookup(prior); }catch(_){ } }
+        if(pa&&pa.asArray) pa.asArray().forEach(el=>arr.push(el)); }
+      newRefs.forEach(r=>arr.push(r));
+      node.set(PDFName.of('Annots'), arr);
+      writeObjs.push({num:pageRef.objectNumber, gen:pageRef.generationNumber||0, obj:node});
+    }
+    if(!writeObjs.length) throw new Error('nothing to write');
+
+    const enc=new TextEncoder(); const chunks=[origBytes]; let pos=origBytes.length;
+    const push=(s)=>{ const b=enc.encode(s); chunks.push(b); pos+=b.length; };
+    const lastB=origBytes[origBytes.length-1]; if(lastB!==0x0a && lastB!==0x0d) push('\n');
+    writeObjs.sort((a,b)=>a.num-b.num);
+    const offsets={}, genBy={};
+    for(const it of writeObjs){ genBy[it.num]=it.gen; offsets[it.num]=pos;
+      push(it.num+' '+it.gen+' obj\n'); push(it.obj.toString()); push('\nendobj\n'); }
+    const xrefPos=pos;
+    const nums=writeObjs.map(o=>o.num);
+    let xref='xref\n'; let i=0;
+    while(i<nums.length){ let s=nums[i], j=i; while(j+1<nums.length && nums[j+1]===nums[j]+1) j++;
+      xref+=s+' '+(j-i+1)+'\n';
+      for(let k=i;k<=j;k++){ const off=String(offsets[nums[k]]).padStart(10,'0'); const g=String(genBy[nums[k]]||0).padStart(5,'0'); xref+=off+' '+g+' n\r\n'; }
+      i=j+1; }
+    push(xref);
+    const newSize=Math.max(nextObj, parsedSize||0);
+    push('trailer\n<< /Size '+newSize+' /Root '+rootRef.objectNumber+' '+(rootRef.generationNumber||0)+' R /Prev '+prev+' >>\nstartxref\n'+xrefPos+'\n%%EOF\n');
+
+    let total=0; for(const c of chunks) total+=c.length;
+    const out=new Uint8Array(total); let o=0; for(const c of chunks){ out.set(c,o); o+=c.length; }
+    // safety net: if our incremental file doesn't re-parse cleanly, throw so the caller falls back to the redraw export
+    try{ await PDFDocument.load(out, { ignoreEncryption:true, updateMetadata:false }); }
+    catch(_){ throw new Error('verification failed'); }
+    return out;
+  }
+
+  function exportViaWorker(bytes, mine, colors){
+    return new Promise((resolve,reject)=>{
+      let worker, url;
+      const src='self.onmessage=async function(ev){var d=ev.data;try{'+
+        "importScripts('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js');"+
+        'var lib=self.PDFLib;'+
+        'var doc=await lib.PDFDocument.load(d.bytes,{ignoreEncryption:true,updateMetadata:false});'+
+        '('+EXPORT_DRAW_FN.toString()+')(lib,doc,d.mine,d.colors);'+
+        'var out=await doc.save({useObjectStreams:false});'+
+        'self.postMessage({ok:true,bytes:out},[out.buffer]);'+
+        '}catch(err){self.postMessage({ok:false,error:(err&&err.message)||String(err)});}};';
+      try{ url=URL.createObjectURL(new Blob([src],{type:'application/javascript'})); worker=new Worker(url); }
+      catch(e){ if(url) URL.revokeObjectURL(url); return reject(e); }
+      const cleanup=()=>{ try{worker.terminate();}catch(_){} if(url) URL.revokeObjectURL(url); };
+      const to=setTimeout(()=>{ cleanup(); reject(new Error('timeout')); }, 90000);
+      worker.onmessage=(ev)=>{ clearTimeout(to); cleanup(); ev.data.ok?resolve(ev.data.bytes):reject(new Error(ev.data.error)); };
+      worker.onerror=(e)=>{ clearTimeout(to); cleanup(); reject(new Error((e&&e.message)||'worker blocked')); };
+      const buf=bytes.slice(0); // copy so our stored bytes aren't detached by transfer
+      worker.postMessage({ bytes:buf, mine, colors }, [buf.buffer]);
+    });
+  }
+
+  async function exportAnnotatedPdf(){
+    if(!pdf || !currentPdfBytes){ showToast('Open a PDF first.'); return; }
+    const mine=entries.filter(e=> e.docId===currentDocId && (e.color || e.explain || e.kind==='keyword'));
+    if(!mine.length){ showToast('No highlights on this document yet.'); return; }
+    const colors={ COLORS, EXPLAIN_HL, KEYWORD_HL };
+    const btn=$('expPdf'); const lbl=btn?btn.textContent:''; if(btn){ btn.disabled=true; btn.textContent='Exporting…'; }
+    const done=()=>{ if(btn){ btn.disabled=false; btn.textContent=lbl; } };
+    showToast('Adding highlight annotations…');
+    let outBytes=null;
+    // Best path: append real annotation objects via an incremental update (fast, small, editable).
+    try{
+      outBytes=await buildIncrementalAnnotations(currentPdfBytes, mine);
+    }catch(annErr){
+      // Fallback: redraw highlights into a fresh copy (e.g. encrypted PDFs). Worker first, then main thread.
+      try{
+        outBytes=await exportViaWorker(currentPdfBytes, mine, colors);
+      }catch(_){
+        try{
+          const lib=await ensurePdfLib();
+          await new Promise(r=>setTimeout(r, 20));
+          const src=currentPdfBytes.slice ? currentPdfBytes.slice(0) : currentPdfBytes;
+          const doc=await lib.PDFDocument.load(src, { ignoreEncryption:true, updateMetadata:false });
+          EXPORT_DRAW_FN(lib, doc, mine, colors);
+          outBytes=await doc.save({ useObjectStreams:false });
+        }catch(err){ showToast('Export failed: '+((err&&err.message)||'unknown error')); done(); return; }
+      }
+    }
+    const base=currentDocName.replace(/\.pdf$/i,'') || 'document';
+    const blob=new Blob([outBytes],{type:'application/pdf'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download=base+' — highlighted.pdf';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 1500);
+    showToast('Exported '+mine.length+' highlight'+(mine.length>1?'s':'')+' to PDF.');
+    done();
+  }
+  $('expPdf').addEventListener('click', exportAnnotatedPdf);
+
+  $('expJson').addEventListener('click', ()=>{
+    const list=scopeEntries(); if(!list.length) return showToast('Nothing to export in this view.');
+    const ids=new Set(list.map(e=>e.docId)); const mapsOut={};
+    for(const d in maps) if(ids.has(d)) mapsOut[d]=maps[d];
+    download('quire-library.json', JSON.stringify({version:2, entries:list, maps:mapsOut}, null, 2), 'application/json');
+  });
+  $('expMd').addEventListener('click', ()=>{
+    const list=scopeEntries().filter(e=>!isChildKw(e)); if(!list.length) return showToast('Nothing to export in this view.');
+    const byDoc={};
+    for(const e of [...list].reverse()){ (byDoc[e.docName]=byDoc[e.docName]||[]).push(e); }
+    let md='# Highlight library\n\n';
+    for(const doc in byDoc){
+      md+='## '+doc+'\n\n';
+      const did=byDoc[doc][0].docId, m=maps[did];
+      // structural outline first, if present
+      if(m && m.outline && m.outline.length){
+        const byId={}; entries.forEach(e=>byId[e.id]=e);
+        md+='### Outline\n\n';
+        const walk=(secs, depth)=>{ secs.forEach(s=>{
+          md+=''.padStart(depth*2,' ')+'- **'+s.title+'**\n';
+          (s.hs||[]).forEach(id=>{ const e=byId[id]; if(e) md+=''.padStart(depth*2+2,' ')+'- ('+(ROLES[e.color]||'note').toLowerCase()+', p.'+e.page+') '+e.text+'\n'; });
+          if(s.sub&&s.sub.length) walk(s.sub, depth+1);
+        }); };
+        walk(m.outline, 0); md+='\n';
+      }
+      md+='### Highlights\n\n';
+      for(const e of byDoc[doc]) md+='> '+e.text+'\n>\n> — '+(ROLES[e.color]||'note')+', p.'+e.page+'\n\n';
+      if(m && m.edges && m.edges.length){
+        const label=id=>{ const en=entries.find(x=>x.id===id); if(en) return '“'+en.text.slice(0,48)+(en.text.length>48?'…':'')+'”';
+          const c=(m.concepts||[]).find(x=>x.id===id); return c?('['+(c.label||'concept')+']'):'?'; };
+        const rel=m.edges.filter(ed=>(ed.kind||'relation')==='relation');
+        if(rel.length){ md+='### Connections\n\n';
+          for(const ed of rel) md+='- '+label(ed.from)+' — '+(ed.label||'relates to')+' → '+label(ed.to)+'\n';
+          md+='\n'; }
+      }
+    }
+    download('quire-highlights.md', md, 'text/markdown');
+  });
+  $('impBtn').addEventListener('click', ()=>els.importInput.click());
+  els.importInput.addEventListener('change', e=>{
+    const f=e.target.files[0]; if(!f) return;
+    const fr=new FileReader();
+    fr.onload=()=>{ try{
+        const data=JSON.parse(fr.result);
+        const arr=Array.isArray(data)?data:(data&&Array.isArray(data.entries)?data.entries:null);
+        if(!arr) throw 0;
+        const have=new Set(entries.map(x=>x.id)); let added=0;
+        for(const x of arr){ if(x&&x.id&&x.text&&!have.has(x.id)){ entries.push(x); have.add(x.id); added++; } }
+        entries.sort((a,b)=>(b.created||0)-(a.created||0));
+        if(data&&data.maps&&typeof data.maps==='object'){
+          for(const d in data.maps) if(!maps[d]) maps[d]=data.maps[d];
+          persistMaps();
+        }
+        persist(); refreshLibraryUI();
+        for(let i=0;i<total;i++) if(wrappers[i]&&wrappers[i].querySelector('canvas')) drawHighlights(i);
+        showToast(added?('Imported '+added+' highlight'+(added>1?'s':'')):'No new highlights to import.');
+      }catch(_){ showToast("That file isn't a valid library export."); } };
+    fr.readAsText(f); els.importInput.value='';
+  });
+  let clearArmed=false, clearTimer=null;
+  $('clearBtn').addEventListener('click', function(){
+    const list=scopeEntries();
+    if(!list.length) return showToast('Nothing to clear in this view.');
+    const word = libScope==='ALL' ? 'all documents' : 'this PDF';
+    if(!clearArmed){ clearArmed=true; this.textContent='Clear '+word+'?';
+      clearTimer=setTimeout(()=>{ clearArmed=false; this.textContent='Clear all'; }, 3000); return; }
+    clearTimeout(clearTimer); clearArmed=false; this.textContent='Clear all';
+    const remove=new Set(list.map(e=>e.id)); const docs=new Set(list.map(e=>e.docId));
+    entries=entries.filter(e=>!remove.has(e.id));
+    for(const d of docs) delete maps[d];
+    persist(); persistMaps(); refreshLibraryUI();
+    if(mapOpen && docs.has(currentDocId)) closeMap();
+    for(let i=0;i<total;i++) if(wrappers[i]) drawHighlights(i);
+    showToast('Cleared '+word+'.');
+  });
+
+  /* ---------------- concept map ---------------- */
+  const SVGNS='http://www.w3.org/2000/svg';
+  let mapOpen=false, mapDocId=null, mapSel=null, mapView='map';
+  let panX=0, panY=0, zoom=1;
+
+  function getMap(id){
+    let m=maps[id]; if(!m){ m={pos:{},concepts:[],edges:[],hidden:[]}; maps[id]=m; }
+    m.pos=m.pos||{}; m.concepts=m.concepts||[]; m.edges=m.edges||[]; m.hidden=m.hidden||[];
+    return m;
+  }
+  function mapNodesList(){
+    const m=getMap(mapDocId); const hidden=new Set(m.hidden);
+    const hl=entries.filter(e=>e.docId===mapDocId && !hidden.has(e.id)).map(e=>({id:e.id,type:'hl',entry:e}));
+    return hl.concat(m.concepts.map(c=>({id:c.id,type:'concept',concept:c})));
+  }
+  function ensurePositions(m){
+    const list=mapNodesList(); const COLS=4, GX=250, GY=185, X0=70, Y0=70; let k=0, changed=false;
+    for(const n of list){ if(!m.pos[n.id]){ m.pos[n.id]={x:X0+(k%COLS)*GX, y:Y0+Math.floor(k/COLS)*GY}; changed=true; } k++; }
+    if(changed) persistMaps();
+  }
+
+  const esc = s => (window.CSS&&CSS.escape)?CSS.escape(s):String(s).replace(/["\\]/g,'\\$&');
+  function nodeEl(id){ return els.mapNodes.querySelector('[data-id="'+esc(id)+'"]'); }
+  function nodeCenter(id){
+    const m=getMap(mapDocId); const p=m.pos[id]||{x:0,y:0}; const el=nodeEl(id);
+    const w=el?el.offsetWidth:200, h=el?el.offsetHeight:90;
+    return {x:p.x+w/2, y:p.y+h/2};
+  }
+  function edgePath(x1,y1,x2,y2){ const dx=Math.max(30,Math.abs(x2-x1)*0.4);
+    return 'M '+x1+' '+y1+' C '+(x1+dx)+' '+y1+', '+(x2-dx)+' '+y2+', '+x2+' '+y2; }
+  function screenToWorld(cx,cy){ const r=els.mapCanvas.getBoundingClientRect();
+    return {x:(cx-r.left-panX)/zoom, y:(cy-r.top-panY)/zoom}; }
+  function screenCenterWorld(){ const r=els.mapCanvas.getBoundingClientRect();
+    return {x:(r.width/2-panX)/zoom, y:(r.height/2-panY)/zoom}; }
+  function applyTransform(){ els.mapWorld.style.transform='translate('+panX+'px,'+panY+'px) scale('+zoom+')';
+    els.mapZoom.textContent=Math.round(zoom*100)+'%'; }
+  let viewTimer=null;
+  function saveView(){ const m=getMap(mapDocId); m.view={panX,panY,zoom};
+    clearTimeout(viewTimer); viewTimer=setTimeout(persistMaps, 400); }
+
+  function openMap(){
+    if(!currentDocId) return showToast('Open a PDF to map its highlights.');
+    mapDocId=currentDocId; mapOpen=true; mapSel=null;
+    els.mapDoc.textContent='— '+currentDocName;
+    els.map.classList.add('open');
+    setMapView('map');
+    const m=getMap(mapDocId); ensurePositions(m); renderMap();
+    if(m.view){ panX=m.view.panX; panY=m.view.panY; zoom=m.view.zoom; applyTransform(); }
+    else fitMap();
+    // Generate with AI automatically the first time, if there's something to map.
+    const hlCount=entries.filter(e=>e.docId===mapDocId && !m.hidden.includes(e.id)).length;
+    if(!m.concepts.length && !m.edges.length && hlCount>=2){
+      aiGenerateMap({auto:true});
+    }
+  }
+  function closeMap(){ els.map.classList.remove('open'); mapOpen=false; }
+
+  function selectNode(id){
+    const m=getMap(mapDocId); const isC=m.concepts.some(c=>c.id===id);
+    mapSel={type:isC?'concept':'node', id};
+    els.mapNodes.querySelectorAll('.mnode').forEach(el=>el.classList.toggle('sel', el.dataset.id===id));
+  }
+
+  function renderMap(){
+    const m=getMap(mapDocId); ensurePositions(m);
+    els.mapNodes.innerHTML=''; els.mapLabels.innerHTML='';
+    const list=mapNodesList();
+    for(const n of list) els.mapNodes.appendChild(buildNode(n,m));
+    els.mapShowHidden.classList.toggle('hide', !m.hidden.length);
+    els.mapShowHidden.textContent='Show hidden ('+m.hidden.length+')';
+    renderEdges(m);
+    const hlCount=list.filter(n=>n.type==='hl').length;
+    els.mapAi.disabled = hlCount<2;
+    let emp=els.mapCanvas.querySelector('#mapEmpty');
+    if(emp) emp.remove();
+    if(!list.length){
+      emp=document.createElement('div'); emp.id='mapEmpty';
+      const big=document.createElement('div'); big.className='big'; big.textContent='Nothing to map yet';
+      const sub=document.createElement('div'); sub.textContent='Highlight some text in this PDF, then come back to weave the ideas together.';
+      emp.appendChild(big); emp.appendChild(sub); els.mapCanvas.appendChild(emp);
+    } else if(!m.concepts.length && !m.edges.length && hlCount>=2){
+      // highlights exist but no structure — invite AI
+      emp=document.createElement('div'); emp.id='mapEmpty';
+      const big=document.createElement('div'); big.className='big'; big.textContent='Let Claude organize these';
+      const sub=document.createElement('div'); sub.textContent=hlCount+' highlights, no connections yet. Generate a concept map, or wire them up by hand.';
+      const btn=document.createElement('button');
+      btn.innerHTML='<svg viewBox="0 0 24 24"><path d="M12 2l1.9 5.6L19.5 9l-4.5 3.3L16.5 18 12 14.7 7.5 18l1.5-5.7L4.5 9l5.6-1.4z"/></svg> Auto-map with AI';
+      btn.addEventListener('click', aiGenerateMap);
+      emp.appendChild(big); emp.appendChild(sub); emp.appendChild(btn);
+      els.mapCanvas.appendChild(emp);
+    }
+  }
+
+  function buildNode(n,m){
+    const p=m.pos[n.id];
+    const el=document.createElement('div');
+    el.className='mnode'+(n.type==='concept'?' concept':'');
+    el.dataset.id=n.id; el.style.left=p.x+'px'; el.style.top=p.y+'px';
+    if(mapSel&&mapSel.id===n.id) el.classList.add('sel');
+
+    if(n.type==='hl'){
+      el.style.borderLeftColor=COLORS[n.entry.color]||COLORS.yellow;
+      const qt=document.createElement('div'); qt.className='qt'; qt.textContent=n.entry.text;
+      const ft=document.createElement('div'); ft.className='ft';
+      const pg=document.createElement('button'); pg.className='pg'; pg.textContent='p.'+n.entry.page; pg.title='Go to highlight';
+      pg.addEventListener('pointerdown',ev=>ev.stopPropagation());
+      pg.addEventListener('click',ev=>{ ev.stopPropagation(); closeMap(); jumpTo(n.entry); });
+      const nx=document.createElement('button'); nx.className='nx'; nx.textContent='×'; nx.title='Remove from map';
+      nx.addEventListener('pointerdown',ev=>ev.stopPropagation());
+      nx.addEventListener('click',ev=>{ ev.stopPropagation(); mapSel={type:'node',id:n.id}; deleteSelected(); });
+      ft.appendChild(pg); ft.appendChild(nx);
+      el.appendChild(qt); el.appendChild(ft);
+    } else {
+      const lab=document.createElement('div'); lab.className='clab'; lab.textContent=n.concept.label||'';
+      lab.addEventListener('dblclick',ev=>{ ev.stopPropagation(); lab.contentEditable='true'; lab.focus();
+        const r=document.createRange(); r.selectNodeContents(lab); const s=getSelection(); s.removeAllRanges(); s.addRange(r); });
+      lab.addEventListener('blur',()=>{ lab.contentEditable='false'; n.concept.label=lab.textContent.replace(/\s+/g,' ').trim(); persistMaps(); });
+      lab.addEventListener('keydown',ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); lab.blur(); } });
+      el.appendChild(lab);
+      if(n.concept.summary){ const sm=document.createElement('div'); sm.className='csum'; sm.textContent=n.concept.summary; el.appendChild(sm); }
+      const cft=document.createElement('div'); cft.className='cft';
+      const dx=document.createElement('button'); dx.className='nx'; dx.textContent='×'; dx.title='Delete concept';
+      dx.addEventListener('pointerdown',ev=>ev.stopPropagation());
+      dx.addEventListener('click',ev=>{ ev.stopPropagation(); mapSel={type:'concept',id:n.id}; deleteSelected(); });
+      cft.appendChild(dx); el.appendChild(cft);
+    }
+    const h=document.createElement('div'); h.className='handle'; h.title='Drag to connect';
+    h.addEventListener('pointerdown',ev=>handlePointerDown(ev,n.id));
+    el.appendChild(h);
+
+    el.addEventListener('pointerdown',ev=>{
+      const t=ev.target;
+      if(t.closest('.handle,.nx,.pg')) return;
+      if(t.classList&&t.classList.contains('clab')&&t.isContentEditable) return;
+      nodePointerDown(ev,n.id);
+    });
+    return el;
+  }
+
+  function renderEdges(m){
+    m=m||getMap(mapDocId);
+    els.mapEdges.querySelectorAll('path').forEach(p=>p.remove());
+    els.mapLabels.innerHTML='';
+    for(const ed of m.edges){
+      const a=nodeCenter(ed.from), b=nodeCenter(ed.to); const d=edgePath(a.x,a.y,b.x,b.y);
+      const kind=ed.kind||'relation';
+      const hit=document.createElementNS(SVGNS,'path'); hit.setAttribute('class','hit'); hit.setAttribute('d',d);
+      const path=document.createElementNS(SVGNS,'path'); path.setAttribute('class','edge '+kind); path.setAttribute('d',d);
+      if(mapSel&&mapSel.type==='edge'&&mapSel.id===ed.id) path.style.stroke='var(--lamp)';
+      hit.addEventListener('pointerdown',ev=>ev.stopPropagation());
+      hit.addEventListener('click',()=>{ mapSel={type:'edge',id:ed.id}; renderEdges(m); });
+      els.mapEdges.appendChild(hit); els.mapEdges.appendChild(path);
+
+      if(kind==='member') continue; // grouping links stay unlabeled
+      const mx=(a.x+b.x)/2, my=(a.y+b.y)/2;
+      const chip=document.createElement('div'); chip.className='elabel'; chip.style.left=mx+'px'; chip.style.top=my+'px';
+      const t=document.createElement('div'); t.className='et'; t.contentEditable='true'; t.textContent=ed.label||'';
+      t.addEventListener('pointerdown',ev=>ev.stopPropagation());
+      t.addEventListener('blur',()=>{ ed.label=t.textContent.replace(/\s+/g,' ').trim(); persistMaps(); });
+      t.addEventListener('keydown',ev=>{ if(ev.key==='Enter'){ ev.preventDefault(); t.blur(); } });
+      const x=document.createElement('button'); x.className='ex'; x.textContent='×'; x.title='Remove connection';
+      x.addEventListener('pointerdown',ev=>ev.stopPropagation());
+      x.addEventListener('click',()=>{ m.edges=m.edges.filter(z=>z.id!==ed.id); persistMaps(); renderMap(); });
+      chip.appendChild(t); chip.appendChild(x); els.mapLabels.appendChild(chip);
+    }
+  }
+
+  function nodePointerDown(e,id){
+    if(e.button) return;
+    e.stopPropagation();
+    const m=getMap(mapDocId), p=m.pos[id];
+    const sx=e.clientX, sy=e.clientY, ox=p.x, oy=p.y; let moved=false;
+    selectNode(id);
+    const el=nodeEl(id);
+    function mv(ev){
+      if(Math.abs(ev.clientX-sx)+Math.abs(ev.clientY-sy)>3) moved=true;
+      p.x=ox+(ev.clientX-sx)/zoom; p.y=oy+(ev.clientY-sy)/zoom;
+      if(el){ el.style.left=p.x+'px'; el.style.top=p.y+'px'; }
+      renderEdges(m);
+    }
+    function up(){ document.removeEventListener('pointermove',mv); document.removeEventListener('pointerup',up);
+      if(moved) persistMaps(); }
+    document.addEventListener('pointermove',mv); document.addEventListener('pointerup',up);
+  }
+
+  function handlePointerDown(e,id){
+    e.stopPropagation(); e.preventDefault();
+    const m=getMap(mapDocId); const c0=nodeCenter(id);
+    const tmp=document.createElementNS(SVGNS,'path'); tmp.setAttribute('class','temp'); els.mapEdges.appendChild(tmp);
+    let target=null;
+    function mv(ev){
+      const w=screenToWorld(ev.clientX,ev.clientY);
+      tmp.setAttribute('d', edgePath(c0.x,c0.y,w.x,w.y));
+      const under=document.elementFromPoint(ev.clientX,ev.clientY);
+      const node=under&&under.closest?under.closest('.mnode'):null;
+      const cand=(node&&node.dataset.id!==id)?node:null;
+      if(target&&target!==cand) target.classList.remove('drop-target');
+      target=cand; if(target) target.classList.add('drop-target');
+    }
+    function up(){
+      document.removeEventListener('pointermove',mv); document.removeEventListener('pointerup',up);
+      tmp.remove();
+      if(target){ target.classList.remove('drop-target'); addEdge(id, target.dataset.id); }
+    }
+    document.addEventListener('pointermove',mv); document.addEventListener('pointerup',up);
+  }
+
+  function addEdge(from,to){
+    if(from===to) return; const m=getMap(mapDocId);
+    if(m.edges.some(ed=>(ed.from===from&&ed.to===to)||(ed.from===to&&ed.to===from))) return;
+    m.edges.push({id:'e'+uid(), from, to, label:'', kind:'relation'}); persistMaps(); renderMap();
+  }
+  function addConcept(x,y){
+    const m=getMap(mapDocId); const id='c'+uid(); const w=(x==null)?screenCenterWorld():{x,y};
+    m.concepts.push({id, label:''}); m.pos[id]={x:w.x, y:w.y}; persistMaps(); renderMap();
+    setTimeout(()=>{ const el=nodeEl(id); const lab=el&&el.querySelector('.clab');
+      if(lab){ lab.contentEditable='true'; lab.focus(); selectNode(id); } }, 30);
+  }
+  function deleteSelected(){
+    const m=getMap(mapDocId); if(!mapSel) return;
+    if(mapSel.type==='edge') m.edges=m.edges.filter(z=>z.id!==mapSel.id);
+    else if(mapSel.type==='concept'){ m.concepts=m.concepts.filter(c=>c.id!==mapSel.id); delete m.pos[mapSel.id];
+      m.edges=m.edges.filter(z=>z.from!==mapSel.id&&z.to!==mapSel.id); }
+    else { if(!m.hidden.includes(mapSel.id)) m.hidden.push(mapSel.id);
+      m.edges=m.edges.filter(z=>z.from!==mapSel.id&&z.to!==mapSel.id); }
+    mapSel=null; persistMaps(); renderMap();
+  }
+  function fitMap(){
+    const m=getMap(mapDocId), list=mapNodesList();
+    if(!list.length){ panX=40; panY=40; zoom=1; applyTransform(); return; }
+    let minX=1e9,minY=1e9,maxX=-1e9,maxY=-1e9;
+    for(const n of list){ const p=m.pos[n.id], el=nodeEl(n.id); const w=el?el.offsetWidth:200,h=el?el.offsetHeight:90;
+      minX=Math.min(minX,p.x); minY=Math.min(minY,p.y); maxX=Math.max(maxX,p.x+w); maxY=Math.max(maxY,p.y+h); }
+    const r=els.mapCanvas.getBoundingClientRect(), pad=70;
+    const bw=(maxX-minX)+pad*2, bh=(maxY-minY)+pad*2;
+    zoom=Math.max(.35, Math.min(1.3, Math.min(r.width/bw, r.height/bh)));
+    const cx=(minX+maxX)/2, cy=(minY+maxY)/2;
+    panX=r.width/2-cx*zoom; panY=r.height/2-cy*zoom; applyTransform(); saveView();
+  }
+
+  function setMapLoading(on, msg){
+    els.mapLoading.classList.toggle('show', !!on);
+    if(msg) els.mapLoadMsg.textContent=msg;
+    els.mapAi.disabled = !!on;
+  }
+
+  /* ---- talking to Claude: bring-your-own Anthropic API key (public build) ---- */
+  const API_URL="https://api.anthropic.com/v1/messages";
+  function getApiKey(){ try{ return localStorage.getItem('quire-anthropic-key')||''; }catch(_){ return ''; } }
+  function setApiKey(k){ try{ if(k) localStorage.setItem('quire-anthropic-key',k); else localStorage.removeItem('quire-anthropic-key'); }catch(_){ } }
+
+  async function callClaude(body){
+    // PUBLIC BUILD: bring-your-own Anthropic API key. The key is stored only in this browser
+    // (localStorage) and sent directly to Anthropic. There is no server and no bundled key.
+    const key=getApiKey();
+    if(!key) throw new Error('NO_KEY');
+    const r=await fetch(API_URL,{method:"POST",headers:{
+      "Content-Type":"application/json","x-api-key":key,
+      "anthropic-version":"2023-06-01","anthropic-dangerous-direct-browser-access":"true"
+    },body:JSON.stringify(body)});
+    if(!r.ok){ if(r.status===401) throw new Error('BAD_KEY'); throw new Error('http '+r.status); }
+    const d=await r.json(); if(d.error) throw new Error(d.error.message||'api error'); return d;
+  }
+
+  // Claude reads the highlights and proposes concepts + relationships
+  async function aiGenerateMap(opts){
+    opts=opts||{};
+    if(!mapDocId) return;
+    const m=getMap(mapDocId);
+    const hls=entries.filter(e=>e.docId===mapDocId && !m.hidden.includes(e.id));
+    if(hls.length<2){ if(!opts.auto) showToast('Add at least 2 highlights first.'); return; }
+    if(!opts.auto && (m.concepts.length||m.edges.length) && !confirmReplace()) return;
+    setMapLoading(true, 'Reading your highlights…');
+    const numbered=hls.map((e,i)=>(i+1)+'. (p.'+e.page+') '+e.text.replace(/\s+/g,' ').trim()).join('\n');
+    const prompt =
+'PUBLIC BUILD: generic prompt. Highlights a reader pulled from a document titled "'+currentDocName.replace(/\.pdf$/i,'')+'".\n\n'+
+'Highlights:\n'+numbered+'\n\n'+
+'Return ONLY minified JSON (no markdown, no prose) of exactly this shape:\n'+
+'{"concepts":[{"id":"c1","label":"short theme","summary":"one short sentence about this theme"}],"members":[{"h":1,"c":"c1"}],"relations":[{"from":"c1","to":"c2","label":"short link"}]}\n\n'+
+'Use 2-5 concepts. Put every highlight number once in "members". Add 2-6 "relations". Output JSON only.';
+    try{
+      setMapLoading(true, 'Finding the themes…');
+      const data=await callClaude({ model:"claude-sonnet-4-6", max_tokens:1000, messages:[{role:"user", content:prompt}] });
+      let text=(data.content||[]).map(b=>b.text||'').join('').trim();
+      text=text.replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
+      const start=text.indexOf('{'), end=text.lastIndexOf('}');
+      if(start>=0&&end>start) text=text.slice(start,end+1);
+      const json=JSON.parse(text);
+      setMapLoading(true, 'Drawing the map…');
+      applyAiMap(json, hls);
+      setMapLoading(true, 'Outlining the structure…');
+      await aiGenerateOutline(hls);
+    }catch(err){
+      console.warn('Quire AI map:', err);
+      if(err.message==='NO_KEY'){ setMapLoading(false); showKeyModal(true); return; }
+      if(err.message==='BAD_KEY'){ setMapLoading(false); showKeyModal(true,'That key was rejected. Check it and try again.'); return; }
+      showToast("Couldn't build the map this time. Please try again.");
+    }finally{ setMapLoading(false); }
+  }
+
+  let replaceArmed=false;
+  function confirmReplace(){
+    if(replaceArmed){ replaceArmed=false; return true; }
+    replaceArmed=true; setTimeout(()=>replaceArmed=false, 3500);
+    showToast('This regenerates the map — tap Auto-map again to confirm.');
+    return false;
+  }
+
+  function applyAiMap(json, hls){
+    const m=getMap(mapDocId);
+    const idMap={}; const concepts=[];
+    (json.concepts||[]).forEach(c=>{ if(!c||!c.id) return; const rid='c'+uid();
+      idMap[String(c.id).toLowerCase()]=rid;
+      concepts.push({id:rid, label:String(c.label||'Concept').slice(0,42), summary:String(c.summary||'').slice(0,140)}); });
+    const hlByNum=num=>{ const n=parseInt(num,10); return (n>=1&&n<=hls.length)?hls[n-1].id:null; };
+    const resolve=ref=>{ ref=String(ref||'').toLowerCase().trim();
+      if(/^c\d+$/.test(ref)) return idMap[ref]||null;
+      const hm=ref.match(/^h(\d+)$/); if(hm) return hlByNum(hm[1]);
+      if(/^\d+$/.test(ref)) return hlByNum(ref);
+      return null; };
+    const edges=[];
+    (json.members||[]).forEach(mm=>{ if(!mm) return; const h=hlByNum(mm.h); const c=idMap[String(mm.c||'').toLowerCase()];
+      if(h&&c) edges.push({id:'e'+uid(), from:h, to:c, label:'', kind:'member'}); });
+    (json.relations||[]).forEach(r=>{ if(!r) return; const a=resolve(r.from), b=resolve(r.to);
+      if(a&&b&&a!==b) edges.push({id:'e'+uid(), from:a, to:b, label:String(r.label||'').slice(0,28), kind:'relation'}); });
+    if(!concepts.length){ showToast('AI returned no concepts — try again.'); return; }
+    m.concepts=concepts; m.edges=edges; m.pos={}; m.hidden=m.hidden||[]; m.generated=true;
+    autoLayout(m); persistMaps(); renderMap(); fitMap();
+    showToast('Mapped '+hls.length+' highlights into '+concepts.length+' concepts.');
+  }
+
+  // A structural outline of the document, as captured by the saved highlights
+  async function aiGenerateOutline(hls){
+    if(!mapDocId) return;
+    hls = hls || entries.filter(e=>e.docId===mapDocId && !getMap(mapDocId).hidden.includes(e.id));
+    if(hls.length<2) return;
+    const numbered=hls.map((e,i)=>(i+1)+'. (p.'+e.page+', '+(ROLES[e.color]||'note').toLowerCase()+') '+e.text.replace(/\s+/g,' ').trim()).join('\n');
+    const prompt=
+'PUBLIC BUILD: generic prompt. Highlights from "'+currentDocName.replace(/\.pdf$/i,'')+'", in saved order.\n\n'+
+'Highlights:\n'+numbered+'\n\n'+
+'Produce an OUTLINE from these highlights, in reading order.\n'+
+'Return ONLY minified JSON of this exact shape:\n'+
+'{"outline":[{"title":"short heading","hs":[1,2],"sub":[{"title":"sub-point","hs":[3]}]}]}\n\n'+
+'Use 3-6 sections. Put each highlight number in exactly one section/subsection. Output JSON only.';
+    try{
+      const data=await callClaude({ model:'claude-sonnet-4-6', max_tokens:1000, messages:[{role:'user', content:prompt}] });
+      let text=(data.content||[]).map(b=>b.text||'').join('').trim();
+      text=text.replace(/^```(?:json)?/i,'').replace(/```$/,'').trim();
+      const s=text.indexOf('{'), e=text.lastIndexOf('}'); if(s>=0&&e>s) text=text.slice(s,e+1);
+      const json=JSON.parse(text);
+      applyOutline(json, hls);
+    }catch(err){ console.warn('Quire outline:', err); /* keep map; outline can be retried */ }
+  }
+  function applyOutline(json, hls){
+    const m=getMap(mapDocId);
+    const idOf=num=>{ const n=parseInt(num,10); return (n>=1&&n<=hls.length)?hls[n-1].id:null; };
+    const conv=node=>{ const o={title:String(node.title||'Section').slice(0,80),
+      hs:(node.hs||[]).map(idOf).filter(Boolean),
+      sub:(node.sub||[]).map(conv).filter(x=>x.hs.length||x.sub.length)};
+      return o; };
+    const outline=(json.outline||[]).map(conv).filter(x=>x.hs.length||x.sub.length);
+    if(outline.length){ m.outline=outline; persistMaps(); if(mapView==='outline') renderOutline(); }
+  }
+
+  // clustered radial layout: each concept hub with its highlights orbiting it
+  function autoLayout(m){
+    const concepts=m.concepts;
+    const memberOf={}; concepts.forEach(c=>memberOf[c.id]=[]);
+    const assigned=new Set();
+    for(const ed of m.edges){ if(ed.kind!=='member') continue;
+      let hl=ed.from, cc=ed.to;
+      if(concepts.some(c=>c.id===ed.from)){ cc=ed.from; hl=ed.to; }
+      if(memberOf[cc]){ memberOf[cc].push(hl); assigned.add(hl); } }
+    const allHl=mapNodesList().filter(n=>n.type==='hl').map(n=>n.id);
+    const free=allHl.filter(h=>!assigned.has(h));
+    const N=Math.max(1, concepts.length);
+    const Rc=Math.max(280, N*120);
+    const cx=Rc+360, cy=Rc+300;
+    concepts.forEach((c,i)=>{
+      const a=-Math.PI/2 + i*2*Math.PI/N;
+      const px=cx+Rc*Math.cos(a), py=cy+Rc*Math.sin(a);
+      m.pos[c.id]={x:px, y:py};
+      const mem=memberOf[c.id]; const rr=Math.max(150, mem.length*30);
+      mem.forEach((h,j)=>{ const aa=j*2*Math.PI/Math.max(1,mem.length);
+        m.pos[h]={x:px + rr*Math.cos(aa) - 78, y:py + rr*Math.sin(aa) - 26}; });
+    });
+    free.forEach((h,j)=>{ m.pos[h]={x:40, y:cy + Rc + 60 + j*86}; });
+  }
+
+  els.mapAi.addEventListener('click', ()=>aiGenerateMap());
+
+  /* ---- Map / Outline view switch ---- */
+  function setMapView(v){
+    mapView=v;
+    $('segMap').classList.toggle('active', v==='map');
+    $('segOutline').classList.toggle('active', v==='outline');
+    els.map.classList.toggle('view-outline', v==='outline');
+    $('mapHeading').textContent = v==='outline'?'Outline':'Concept map';
+    $('mapAiLabel').textContent = v==='outline'?'Regenerate':'Auto-map with AI';
+    if(v==='outline') renderOutline(); else renderMap();
+  }
+  $('segMap').addEventListener('click', ()=>setMapView('map'));
+  $('segOutline').addEventListener('click', ()=>setMapView('outline'));
+
+  function renderOutline(){
+    const m=getMap(mapDocId); const host=els.mapOutline; host.innerHTML='';
+    const hls=entries.filter(e=>e.docId===mapDocId); const byId={}; hls.forEach(e=>byId[e.id]=e);
+    if(!m.outline || !m.outline.length){
+      const wrap=document.createElement('div'); wrap.className='ol-empty';
+      const big=document.createElement('div'); big.className='big';
+      const sub=document.createElement('div'); sub.className='sub';
+      if(hls.length<2){ big.textContent='Nothing to outline yet'; sub.textContent='Highlight at least two passages in this PDF, then generate.'; wrap.append(big,sub); }
+      else{ big.textContent='No outline yet'; sub.textContent='Let Claude reconstruct this document’s structure from your highlights.';
+        const btn=document.createElement('button'); btn.textContent='Generate outline';
+        btn.addEventListener('click', async()=>{ setMapLoading(true,'Outlining the structure…'); await aiGenerateOutline(); setMapLoading(false); renderOutline(); });
+        wrap.append(big,sub,btn); }
+      host.appendChild(wrap); return;
+    }
+    const wrap=document.createElement('div'); wrap.className='ol-wrap';
+    const doc=document.createElement('div'); doc.className='ol-doc'; doc.textContent=currentDocName+'  ·  '+hls.length+' highlights';
+    wrap.appendChild(doc);
+    m.outline.forEach((sec,i)=>wrap.appendChild(renderSection(sec, byId, String(i+1))));
+    host.appendChild(wrap);
+  }
+  function renderSection(sec, byId, num){
+    const el=document.createElement('div'); el.className='ol-sec';
+    const h=document.createElement('div'); h.className='ol-h';
+    const n=document.createElement('span'); n.className='olnum'; n.textContent=num;
+    const tt=document.createElement('span'); tt.textContent=sec.title;
+    h.append(n,tt); el.appendChild(h);
+    (sec.hs||[]).forEach(id=>{ const e=byId[id]; if(e) el.appendChild(renderOlRow(e)); });
+    (sec.sub||[]).forEach((s,j)=>{ const sw=document.createElement('div'); sw.className='ol-sub';
+      sw.appendChild(renderSection(s, byId, num+'.'+(j+1))); el.appendChild(sw); });
+    return el;
+  }
+  function renderOlRow(e){
+    const row=document.createElement('div'); row.className='ol-row';
+    const dot=document.createElement('div'); dot.className='ol-dot'; dot.style.background=COLORS[e.color]||COLORS.yellow;
+    const body=document.createElement('div'); body.className='ol-body';
+    const q=document.createElement('div'); q.className='ol-q'; q.textContent=e.text;
+    const meta=document.createElement('div'); meta.className='ol-meta';
+    const role=document.createElement('span'); role.className='ol-role'; role.textContent=ROLES[e.color]||'Note';
+    const pg=document.createElement('span'); pg.textContent='p.'+e.page;
+    meta.append(role,pg); body.append(q,meta); row.append(dot,body);
+    row.addEventListener('click', ()=>{ closeMap(); jumpTo(e); });
+    return row;
+  }
+
+  function showKeyModal(show, msg){
+    $('keyMsg').textContent = msg || 'Quire uses your own Anthropic API key for the AI features (Explain, Define, and maps). The key is stored only in this browser and sent directly to Anthropic — there is no server. Leave the AI features unused and the reader, highlighting, and library all work without a key.';
+    $('keyInput').value=getApiKey();
+    els.keyModal.classList.toggle('show', !!show);
+    if(show) setTimeout(()=>$('keyInput').focus(), 30);
+  }
+  $('mapKey').addEventListener('click', ()=>showKeyModal(true));
+  $('keySave').addEventListener('click', ()=>{ const k=$('keyInput').value.trim(); setApiKey(k);
+    els.keyModal.classList.remove('show'); if(k) aiGenerateMap(); });
+  $('keyClear').addEventListener('click', ()=>{ setApiKey(''); $('keyInput').value=''; showToast('Key removed.'); els.keyModal.classList.remove('show'); });
+  $('keyCancel').addEventListener('click', ()=>els.keyModal.classList.remove('show'));
+  els.keyModal.addEventListener('click', e=>{ if(e.target===els.keyModal) els.keyModal.classList.remove('show'); });
+
+  // canvas pan / zoom / add
+  els.mapCanvas.addEventListener('pointerdown', e=>{    if(e.target.closest('.mnode')||e.target.closest('.elabel')) return;
+    mapSel=null; els.mapNodes.querySelectorAll('.mnode.sel').forEach(el=>el.classList.remove('sel'));
+    const sx=e.clientX, sy=e.clientY, ox=panX, oy=panY; els.mapCanvas.classList.add('panning');
+    function mv(ev){ panX=ox+(ev.clientX-sx); panY=oy+(ev.clientY-sy); applyTransform(); }
+    function up(){ document.removeEventListener('pointermove',mv); document.removeEventListener('pointerup',up);
+      els.mapCanvas.classList.remove('panning'); saveView(); }
+    document.addEventListener('pointermove',mv); document.addEventListener('pointerup',up);
+  });
+  els.mapCanvas.addEventListener('dblclick', e=>{
+    if(e.target.closest('.mnode')||e.target.closest('.elabel')) return;
+    const w=screenToWorld(e.clientX,e.clientY); addConcept(w.x-86, w.y-22);
+  });
+  els.mapCanvas.addEventListener('wheel', e=>{
+    e.preventDefault(); const r=els.mapCanvas.getBoundingClientRect();
+    const cx=e.clientX-r.left, cy=e.clientY-r.top; const wx=(cx-panX)/zoom, wy=(cy-panY)/zoom;
+    zoom=Math.max(.3, Math.min(2.2, zoom*(e.deltaY<0?1.1:1/1.1)));
+    panX=cx-wx*zoom; panY=cy-wy*zoom; applyTransform(); saveView();
+  }, {passive:false});
+
+  $('mapAddConcept').addEventListener('click', ()=>addConcept());
+  $('mapFit').addEventListener('click', fitMap);
+  $('mapClose').addEventListener('click', closeMap);
+  els.mapShowHidden.addEventListener('click', ()=>{ const m=getMap(mapDocId); m.hidden=[]; persistMaps(); renderMap(); });
+
+
+  function showToast(msg){ els.toast.textContent=msg; els.toast.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(()=>els.toast.classList.remove('show'), 2600); }
+
+  window.addEventListener('keydown', e=>{
+    const tag=(e.target.tagName||'').toLowerCase();
+    if(tag==='input'||tag==='textarea'||e.target.isContentEditable) return;
+    if(mapOpen){
+      if(e.key==='Escape'){ closeMap(); return; }
+      if((e.key==='Delete'||e.key==='Backspace') && mapSel){ e.preventDefault(); deleteSelected(); return; }
+      if(e.key==='+'||e.key==='='){ e.preventDefault(); zoom=Math.min(2.2,zoom*1.1); applyTransform(); saveView(); return; }
+      if(e.key==='-'){ e.preventDefault(); zoom=Math.max(.3,zoom/1.1); applyTransform(); saveView(); return; }
+      if(e.key==='0'){ e.preventDefault(); fitMap(); return; }
+      return;
+    }
+    if(e.key==='Escape'){ hidePopover(); closeLibrary(); closeExplainPanel(); return; }
+    if(e.key==='l'||e.key==='L'){ e.preventDefault(); els.library.classList.contains('open')?closeLibrary():openLibrary(); return; }
+    if(!pdf) return;
+    if(e.key==='+'||e.key==='='){ e.preventDefault(); applyZoom(scale+STEP); }
+    else if(e.key==='-'){ e.preventDefault(); applyZoom(scale-STEP); }
+    else if(e.key==='0'){ e.preventDefault(); applyZoom(fitWidthScale()); }
+    else if(e.key==='Home'){ e.preventDefault(); els.viewer.scrollTop=0; }
+    else if(e.key==='End'){ e.preventDefault(); els.viewer.scrollTop=els.viewer.scrollHeight; }
+  });
+
+  let rT=null;
+  window.addEventListener('resize', ()=>{ if(!pdf) return; clearTimeout(rT);
+    rT=setTimeout(()=>{ layout(); renderVisible(); }, 150); });
+
+  /* ---------------- boot ---------------- */
+  (async function(){ await loadLibrary(); refreshLibraryUI(); })();
+})();
+</script>
+</body>
+</html>
